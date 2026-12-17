@@ -1,0 +1,79 @@
+/* ==========================================================================
+   Timetable PWA — Crisp 1.5px Stroke Inline SVG Icons (Role 3)
+   Zero emojis anywhere in the UI. All icons inherit currentColor.
+   ========================================================================== */
+
+const SVG_ATTRS =
+  'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+
+export function icon(name, size = 20, className = '') {
+  const cls = className ? ` class="${className}"` : '';
+  const dims = `width="${size}" height="${size}"`;
+
+  const paths = {
+    today: `
+      <rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/>
+      <line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/>
+      <line x1="8" y1="2.75" x2="8" y2="6"/>
+      <line x1="16" y1="2.75" x2="16" y2="6"/>
+      <rect x="7.5" y="13" width="4" height="3.5" rx="0.75" fill="currentColor" stroke="none"/>
+    `,
+    week: `
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
+      <line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/>
+      <line x1="9.2" y1="9.5" x2="9.2" y2="19.5"/>
+      <line x1="14.8" y1="9.5" x2="14.8" y2="19.5"/>
+    `,
+    courses: `
+      <path d="M4.5 5.5A2 2 0 0 1 6.5 3.5H19.5V18.5H6.5A2 2 0 0 0 4.5 20.5V5.5Z"/>
+      <path d="M4.5 18.5A2 2 0 0 1 6.5 16.5H19.5"/>
+      <line x1="9" y1="8" x2="15.5" y2="8"/>
+      <line x1="9" y1="11.5" x2="13.5" y2="11.5"/>
+    `,
+    settings: `
+      <line x1="4" y1="7" x2="20" y2="7"/>
+      <circle cx="9" cy="7" r="2.25" fill="var(--bg-surface)"/>
+      <line x1="4" y1="12" x2="20" y2="12"/>
+      <circle cx="15.5" cy="12" r="2.25" fill="var(--bg-surface)"/>
+      <line x1="4" y1="17" x2="20" y2="17"/>
+      <circle cx="10.5" cy="17" r="2.25" fill="var(--bg-surface)"/>
+    `,
+    pin: `
+      <path d="M12 20.25s6-5.1 6-10a6 6 0 1 0-12 0c0 4.9 6 10 6 10Z"/>
+      <circle cx="12" cy="10.25" r="2"/>
+    `,
+    edit: `
+      <path d="M15.2 4.8a2.1 2.1 0 0 1 3 3L8.5 17.5l-4 1 1-4 9.7-9.7Z"/>
+    `,
+    clock: `
+      <circle cx="12" cy="12" r="8.5"/>
+      <polyline points="12 7.5 12 12 15.2 13.8"/>
+    `,
+    user: `
+      <circle cx="12" cy="8.5" r="3.25"/>
+      <path d="M5.5 19.25a6.5 6.5 0 0 1 13 0"/>
+    `,
+    check: `
+      <polyline points="5.5 12.5 10 17 18.5 7.5"/>
+    `,
+    arrowRight: `
+      <line x1="5" y1="12" x2="19" y2="12"/>
+      <polyline points="13 6 19 12 13 18"/>
+    `,
+    close: `
+      <line x1="6" y1="6" x2="18" y2="18"/>
+      <line x1="18" y1="6" x2="6" y2="18"/>
+    `,
+    rotateCcw: `
+      <polyline points="4.5 8 4.5 3.5 9 3.5"/>
+      <path d="M5.2 14.5A7.5 7.5 0 1 0 6.5 6.5L4.5 8"/>
+    `,
+    flask: `
+      <path d="M9.5 3.5h5"/>
+      <path d="M10.5 3.5v5.2L5.6 17.5a2 2 0 0 0 1.75 3h9.3a2 2 0 0 0 1.75-3l-4.9-8.8V3.5"/>
+      <line x1="8" y1="15" x2="16" y2="15"/>
+    `
+  };
+
+  return `<svg ${SVG_ATTRS} ${dims}${cls}>${paths[name] || ''}</svg>`;
+}

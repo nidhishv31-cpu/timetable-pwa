@@ -1,0 +1,159 @@
+{
+  "meta": {
+    "title": "Timetable",
+    "section": "A",
+    "building": "Vidyut Vihar",
+    "timezone": "Asia/Kolkata",
+    "academicDay": {
+      "start": "08:45",
+      "end": "17:15"
+    }
+  },
+  "courses": {
+    "CSE302": {
+      "code": "CSE302",
+      "title": "Computer Networks",
+      "shortTitle": "Networks",
+      "faculty": "Parvathy, A",
+      "venue": "ROTATION, VIDYUT VIHAR",
+      "type": "lecture",
+      "isRotation": true
+    },
+    "ECE204": {
+      "code": "ECE204",
+      "title": "Digital Signal Processing",
+      "shortTitle": "DSP",
+      "faculty": "Narasimhan, K",
+      "venue": "VV346, VIDYUT VIHAR",
+      "type": "lecture",
+      "isRotation": false
+    },
+    "ECE205": {
+      "code": "ECE205",
+      "title": "Digital Signal Processing Laboratory",
+      "shortTitle": "DSP Lab",
+      "faculty": "Abirami, K",
+      "venue": "LAB, VIDYUT VIHAR",
+      "type": "lab",
+      "isRotation": false
+    },
+    "ECE301": {
+      "code": "ECE301",
+      "title": "Digital Communication",
+      "shortTitle": "Digital Comm",
+      "faculty": "Rajesh, A",
+      "venue": "VV346, VIDYUT VIHAR",
+      "type": "lecture",
+      "isRotation": false
+    },
+    "ECE302R01": {
+      "code": "ECE302R01",
+      "title": "Communication Laboratory",
+      "shortTitle": "Comm Lab",
+      "faculty": "Rajesh, A",
+      "venue": "LAB, VIDYUT VIHAR",
+      "type": "lab",
+      "isRotation": false
+    },
+    "EIE104R01": {
+      "code": "EIE104R01",
+      "title": "Control Engineering",
+      "shortTitle": "Control Eng",
+      "faculty": "Vijayarekha, K",
+      "venue": "VV346, VIDYUT VIHAR",
+      "type": "lecture",
+      "isRotation": false
+    },
+    "INT301": {
+      "code": "INT301",
+      "title": "Network Tools & Techniques",
+      "shortTitle": "Net Tools",
+      "faculty": "Nithya, C",
+      "venue": "ROTATION, VIDYUT VIHAR",
+      "type": "lecture",
+      "isRotation": true
+    },
+    "MAT303": {
+      "code": "MAT303",
+      "title": "Probability and Random Processes",
+      "shortTitle": "Probability",
+      "faculty": "Sathiamoorthy, G",
+      "venue": "VV346, VIDYUT VIHAR",
+      "type": "lecture",
+      "isRotation": false
+    }
+  },
+  "slots": [
+    { "id": 1, "start": "08:45", "end": "09:45" },
+    { "id": 2, "start": "09:45", "end": "10:45" },
+    { "id": 3, "start": "11:00", "end": "12:00" },
+    { "id": 4, "start": "12:00", "end": "13:00" },
+    { "id": 5, "start": "13:00", "end": "14:00" },
+    { "id": 6, "start": "14:00", "end": "15:00" },
+    { "id": 7, "start": "15:15", "end": "16:15" },
+    { "id": 8, "start": "16:15", "end": "17:15" }
+  ],
+  "breaks": [
+    { "afterSlot": 2, "start": "10:45", "end": "11:00", "label": "Morning break" },
+    { "afterSlot": 6, "start": "15:00", "end": "15:15", "label": "Afternoon break" }
+  ],
+  "days": [
+    { "key": "mon", "label": "Monday", "short": "Mon", "weekdayIndex": 1 },
+    { "key": "tue", "label": "Tuesday", "short": "Tue", "weekdayIndex": 2 },
+    { "key": "wed", "label": "Wednesday", "short": "Wed", "weekdayIndex": 3 },
+    { "key": "thu", "label": "Thursday", "short": "Thu", "weekdayIndex": 4 },
+    { "key": "fri", "label": "Friday", "short": "Fri", "weekdayIndex": 5 }
+  ],
+  "weekly": {
+    "mon": {
+      "1": { "courses": ["ECE302R01", "ECE205"], "splitLab": true },
+      "2": { "courses": ["ECE302R01", "ECE205"], "splitLab": true },
+      "3": { "courses": ["ECE204"] },
+      "4": { "courses": ["EIE104R01"] },
+      "5": null,
+      "6": { "courses": ["CSE302"] },
+      "7": null,
+      "8": null
+    },
+    "tue": {
+      "1": { "courses": ["INT301"] },
+      "2": { "courses": ["CSE302"] },
+      "3": { "courses": ["EIE104R01"] },
+      "4": null,
+      "5": { "courses": ["ECE301"] },
+      "6": { "courses": ["MAT303"] },
+      "7": { "courses": ["ECE204"] },
+      "8": null
+    },
+    "wed": {
+      "1": null,
+      "2": null,
+      "3": { "courses": ["ECE204"] },
+      "4": null,
+      "5": { "courses": ["EIE104R01"] },
+      "6": { "courses": ["INT301"] },
+      "7": { "courses": ["ECE301"] },
+      "8": { "courses": ["MAT303"] }
+    },
+    "thu": {
+      "1": null,
+      "2": null,
+      "3": { "courses": ["ECE301"] },
+      "4": { "courses": ["MAT303"] },
+      "5": null,
+      "6": { "courses": ["INT301"] },
+      "7": { "courses": ["CSE302"] },
+      "8": null
+    },
+    "fri": {
+      "1": { "courses": ["INT301"] },
+      "2": { "courses": ["INT301"] },
+      "3": { "courses": ["EIE104R01"] },
+      "4": { "courses": ["ECE204"] },
+      "5": null,
+      "6": { "courses": ["CSE302"] },
+      "7": { "courses": ["ECE302R01", "ECE205"], "splitLab": true },
+      "8": { "courses": ["ECE302R01", "ECE205"], "splitLab": true }
+    }
+  }
+}
