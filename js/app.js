@@ -1,7 +1,9 @@
 /* ==========================================================================
-   Timetable PWA — Main Application Controller & Renderer (Role 3)
-   Zero-dependency ES Modules: Today, Week, Courses views + Settings,
-   Class Details, and Tap-to-Edit Venue bottom sheets.
+   Timetable PWA — Main Application Controller & Renderer (Hardened & Fast)
+   - Zero data-cell JSON payloads (uses direct in-memory lookup)
+   - Strict HTML & CSS-token escaping + schedule schema validation
+   - Decoupled tab-bar rendering (zero redundant <nav> rebuilds)
+   - Minute-aligned live timer & rAF-throttled preview slider
    ========================================================================== */
 
 import { createStore } from './store.js';
@@ -15,19 +17,28 @@ import {
   formatMinutesToHHMM,
   getClockNow,
   getDayLabel,
-  resolveSlotCourses
+  resolveSlotCourses,
+  validateSchedule
 } from './time-engine.js';
 import { icon } from './icons.js';
 
 const store = createStore();
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
+const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 
 const appState = {
   schedule: null,
-  activeTab: 'today',       // 'today' | 'week' | 'courses'
-  selectedDay: null,        // 'mon'..'fri'
-  sheet: null,              // null | { type: 'settings' } | { type: 'venue', code } | { type: 'detail', dayKey, block }
-  swStatus: 'Checking offline cache…'
+  activeTab: 'today',         // 'today' | 'week' | 'courses'
+  selectedDay: null,          // 'mon'..'fri'
+  sheet: null,                // null | { type: 'settings' } | { type: 'venue', code } | { type: 'detail', cell }
+  swStatus: 'Checking offline cache…',
+  lastRenderedTab: null,
+  lastLiveMinuteKey: null,
+  courseDaysMap: new Map(),   // Precomputed on schedule load
+  weekCellLookup: new Map(),  // Keyed by `${dayKey}:${slotId}` (no DOM JSON payloads)
+  liveTimerId: null,
+  sliderRafId: null,
+  pendingSliderMinutes: null
 };
 
 // DOM references
@@ -39,7 +50,7 @@ const sheetDialogEl = document.getElementById('sheet-dialog');
 const metaThemeEl = document.getElementById('meta-theme-color');
 
 /* ==========================================================================
-   Helpers
+   Security & Rendering Helpers
    ========================================================================== */
 
 function escapeHtml(str) {
@@ -47,7 +58,8 @@ function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function getResolvedTheme() {
@@ -58,6 +70,9 @@ function getResolvedTheme() {
 }
 
 function getCourseRailVar(code) {
+  if (typeof code !== 'string' || !SAFE_CODE_RE.test(code)) {
+    return 'var(--accent)';
+  }
   return `var(--course-${code}, var(--accent))`;
 }
 
@@ -69,16 +84,20 @@ function getVenueDisplay(course) {
   return { text: course.venue, isCustom: false, isRotation: course.isRotation };
 }
 
-function getCourseScheduledDays(schedule, code) {
-  const days = [];
-  for (const day of schedule.days) {
-    const map = schedule.weekly[day.key] || {};
-    const hasCourse = Object.values(map).some(
-      (entry) => entry && Array.isArray(entry.courses) && entry.courses.includes(code)
-    );
-    if (hasCourse) days.push(day.short);
+function precomputeCourseDays(schedule) {
+  const map = new Map();
+  for (const code of Object.keys(schedule.courses)) {
+    const days = [];
+    for (const day of schedule.days) {
+      const daySchedule = schedule.weekly[day.key] || {};
+      const hasCourse = Object.values(daySchedule).some(
+        (entry) => entry && Array.isArray(entry.courses) && entry.courses.includes(code)
+      );
+      if (hasCourse) days.push(day.short);
+    }
+    map.set(code, days);
   }
-  return days;
+  return map;
 }
 
 /* ==========================================================================
@@ -87,14 +106,16 @@ function getCourseScheduledDays(schedule, code) {
 
 function applyThemeAndAtmosphere(clock) {
   const resolved = getResolvedTheme();
-  document.documentElement.setAttribute('data-theme', resolved);
+  if (document.documentElement.getAttribute('data-theme') !== resolved) {
+    document.documentElement.setAttribute('data-theme', resolved);
+  }
 
   const atmo = computeAtmosphere(clock.minutes, resolved);
   const root = document.documentElement.style;
   root.setProperty('--hero-grad-start', atmo.startColor);
   root.setProperty('--hero-grad-end', atmo.endColor);
 
-  if (metaThemeEl) {
+  if (metaThemeEl && metaThemeEl.getAttribute('content') !== atmo.startColor) {
     metaThemeEl.setAttribute('content', atmo.startColor);
   }
 
@@ -139,9 +160,7 @@ function renderLiveStatusCard(schedule, clock, atmo) {
     const block = status.currentBlock;
     const primaryCode = block.courses[0];
     const primaryCourse = schedule.courses[primaryCode];
-    const title = block.isSplitLab
-      ? 'Split Lab Session'
-      : primaryCourse.title;
+    const title = block.isSplitLab ? 'Split Lab Session' : primaryCourse.title;
     const codesLabel = block.courses.join(' / ');
     const facultyText = block.isSplitLab
       ? block.courses.map((c) => schedule.courses[c].shortTitle).join(' & ')
@@ -156,7 +175,9 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       </div>
       <h2 class="status-course-title">${escapeHtml(title)}</h2>
       <div class="status-meta">
-        <span class="status-meta-item mono">${icon('clock', 14)} ${block.start}–${block.end}</span>
+        <span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(block.start)}–${escapeHtml(
+      block.end
+    )}</span>
         <span class="status-meta-item">${icon('user', 14)} ${escapeHtml(facultyText)}</span>
         ${renderVenuePillHtml(primaryCourse)}
       </div>
@@ -170,9 +191,7 @@ function renderLiveStatusCard(schedule, clock, atmo) {
     const block = status.nextBlock;
     const primaryCode = block.courses[0];
     const primaryCourse = schedule.courses[primaryCode];
-    const title = block.isSplitLab
-      ? 'Split Lab Session'
-      : primaryCourse.title;
+    const title = block.isSplitLab ? 'Split Lab Session' : primaryCourse.title;
     const codesLabel = block.courses.join(' / ');
     const facultyText = block.isSplitLab
       ? block.courses.map((c) => schedule.courses[c].shortTitle).join(' & ')
@@ -187,7 +206,9 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       </div>
       <h2 class="status-course-title">${escapeHtml(title)}</h2>
       <div class="status-meta">
-        <span class="status-meta-item mono">${icon('clock', 14)} ${block.start}–${block.end}</span>
+        <span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(block.start)}–${escapeHtml(
+      block.end
+    )}</span>
         <span class="status-meta-item">${icon('user', 14)} ${escapeHtml(facultyText)}</span>
         ${renderVenuePillHtml(primaryCourse)}
       </div>
@@ -207,7 +228,9 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       </div>
       <h2 class="status-course-title">${isWeekend ? 'No classes today' : 'Done for today'}</h2>
       <p class="status-done-desc">${escapeHtml(desc)}</p>
-      <button type="button" class="status-jump-btn" data-action="jump-day" data-day="${status.nextDayKey}">
+      <button type="button" class="status-jump-btn" data-action="jump-day" data-day="${escapeHtml(
+        status.nextDayKey
+      )}">
         <span>View ${escapeHtml(status.nextDayLabel)}</span>
         ${icon('arrowRight', 15)}
       </button>
@@ -219,9 +242,9 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       ${bodyHtml}
       <div class="day-track-wrap">
         <div class="day-track-meta">
-          <span class="mono">${schedule.meta.academicDay.start}</span>
+          <span class="mono">${escapeHtml(schedule.meta.academicDay.start)}</span>
           <span>${escapeHtml(atmo.periodLabel)} · ${Math.round(status.dayProgressPct)}% of day</span>
-          <span class="mono">${schedule.meta.academicDay.end}</span>
+          <span class="mono">${escapeHtml(schedule.meta.academicDay.end)}</span>
         </div>
         <div class="day-track" aria-hidden="true">
           <div class="day-track-fill" style="width:${status.dayProgressPct.toFixed(1)}%"></div>
@@ -238,18 +261,24 @@ function renderHeader(schedule, clock, atmo) {
     courses: 'Courses'
   };
 
+  headerEl.classList.toggle('atmo-header--today', appState.activeTab === 'today');
+
   const previewBadge = clock.isPreview
-    ? `<button type="button" class="preview-pill mono" data-action="open-settings" aria-label="Previewing ${clock.timeLabel}, tap to adjust">
+    ? `<button type="button" class="preview-pill mono" data-action="open-settings" aria-label="Previewing ${escapeHtml(
+        clock.timeLabel
+      )}, tap to adjust">
         ${icon('clock', 13)}
-        <span>Preview ${clock.timeLabel}</span>
+        <span>Preview ${escapeHtml(clock.timeLabel)}</span>
       </button>`
     : '';
 
   const shortDay = clock.dayLabel.slice(0, 3);
   const subtitleText =
     appState.activeTab === 'courses'
-      ? `Section ${schedule.meta.section} · ${Object.keys(schedule.courses).length} courses`
-      : `${shortDay}, ${clock.dateLabel} · <span class="mono">${clock.timeLabel} IST</span>`;
+      ? `Section ${escapeHtml(schedule.meta.section)} · ${Object.keys(schedule.courses).length} courses`
+      : `${escapeHtml(shortDay)}, ${escapeHtml(clock.dateLabel)} · <span class="mono">${escapeHtml(
+          clock.timeLabel
+        )} IST</span>`;
 
   headerEl.innerHTML = `
     <div class="header-bar">
@@ -313,11 +342,12 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
     const labRows = block.courses
       .map((code) => {
         const course = schedule.courses[code];
+        const railVar = getCourseRailVar(code);
         return `
-          <div class="split-lab-item" style="--sub-rail-color:${getCourseRailVar(code)}">
+          <div class="split-lab-item" style="--sub-rail-color:${railVar}">
             <div class="split-lab-head">
               <h3 class="class-title">${escapeHtml(course.title)}</h3>
-              <span class="class-code mono" style="color:${getCourseRailVar(code)}">${escapeHtml(code)}</span>
+              <span class="class-code mono" style="color:${railVar}">${escapeHtml(code)}</span>
             </div>
             <div class="class-footer" style="margin-top:4px">
               <span class="class-faculty">${icon('user', 14)} ${escapeHtml(course.faculty)}</span>
@@ -333,9 +363,9 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
         <div class="class-card-top">
           <span class="class-time-group mono">
             ${timePrefix}
-            <span>${block.start}–${block.end}</span>
+            <span>${escapeHtml(block.start)}–${escapeHtml(block.end)}</span>
             <span>·</span>
-            <span>${block.durationLabel}</span>
+            <span>${escapeHtml(block.durationLabel)}</span>
           </span>
           <span class="class-code mono">Split Lab</span>
         </div>
@@ -350,9 +380,9 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
       <div class="class-card-top">
         <span class="class-time-group mono">
           ${timePrefix}
-          <span>${block.start}–${block.end}</span>
+          <span>${escapeHtml(block.start)}–${escapeHtml(block.end)}</span>
           <span>·</span>
-          <span>${block.durationLabel}</span>
+          <span>${escapeHtml(block.durationLabel)}</span>
         </span>
         <span class="class-code mono">${escapeHtml(primaryCourse.code)}</span>
       </div>
@@ -384,9 +414,9 @@ function renderTodayView(schedule, clock) {
           role="tab"
           aria-selected="${selected}"
           data-action="select-day"
-          data-day="${d.key}"
+          data-day="${escapeHtml(d.key)}"
         >
-          <span>${d.short}</span>
+          <span>${escapeHtml(d.short)}</span>
           ${isToday ? '<span class="day-pill-dot" aria-label="Today"></span>' : ''}
         </button>
       `;
@@ -400,7 +430,7 @@ function renderTodayView(schedule, clock) {
         return `
           <div class="timeline-divider ${isPast ? 'timeline-divider--past' : ''}">
             <span class="timeline-divider-text">
-              <span class="mono">${item.start}–${item.end}</span>
+              <span class="mono">${escapeHtml(item.start)}–${escapeHtml(item.end)}</span>
               <span>·</span>
               <span>${escapeHtml(item.label)}</span>
             </span>
@@ -420,7 +450,7 @@ function renderTodayView(schedule, clock) {
     </div>
     <div class="timeline-head">
       <h2 class="timeline-day-title">${escapeHtml(getDayLabel(dayKey))}</h2>
-      <span class="timeline-count mono">${summaryStr}</span>
+      <span class="timeline-count mono">${escapeHtml(summaryStr)}</span>
     </div>
     <div class="timeline-list">
       ${timelineHtml}
@@ -429,14 +459,15 @@ function renderTodayView(schedule, clock) {
 }
 
 /* ==========================================================================
-   Week Tab View (Compact Mon–Fri Grid, Slots 1–8)
+   Week Tab View (Compact Mon–Fri Grid, Direct Lookup Map — Zero JSON in DOM)
    ========================================================================== */
 
 function renderWeekView(schedule, clock) {
   const prefs = store.getState();
   const breaksByAfterSlot = new Map(schedule.breaks.map((b) => [b.afterSlot, b]));
 
-  // Precompute merged cell spans per day so 2-hr blocks span 2 rows cleanly
+  appState.weekCellLookup.clear();
+
   const dayCellMaps = {};
   for (const day of schedule.days) {
     const map = {};
@@ -459,7 +490,11 @@ function renderWeekView(schedule, clock) {
         !breaksByAfterSlot.has(schedule.slots[idx + span - 1].id)
       ) {
         const nextSlot = schedule.slots[idx + span];
-        const nextCourses = resolveSlotCourses(day.key, dayRaw[String(nextSlot.id)], prefs.labBatch);
+        const nextCourses = resolveSlotCourses(
+          day.key,
+          dayRaw[String(nextSlot.id)],
+          prefs.labBatch
+        );
         const nextSig = [...nextCourses].sort().join('+');
         if (nextSig === sig) {
           map[nextSlot.id] = { kind: 'spanned' };
@@ -470,8 +505,9 @@ function renderWeekView(schedule, clock) {
       }
 
       const endSlot = schedule.slots[idx + span - 1];
-      map[slot.id] = {
+      const cellData = {
         kind: 'block',
+        dayKey: day.key,
         span,
         courses,
         isSplitLab: Boolean(raw && raw.splitLab && courses.length > 1),
@@ -482,32 +518,35 @@ function renderWeekView(schedule, clock) {
         slotIds: schedule.slots.slice(idx, idx + span).map((s) => s.id)
       };
 
+      map[slot.id] = cellData;
+      appState.weekCellLookup.set(`${day.key}:${slot.id}`, cellData);
+
       idx += span;
     }
     dayCellMaps[day.key] = map;
   }
 
-  // Build CSS Grid with explicit row numbers so grid-row spans align cleanly around break rows
   let gridHtml = `<div class="week-corner mono" style="grid-row:1;grid-column:1">Time</div>`;
   schedule.days.forEach((d, colIdx) => {
     const isToday = !clock.isWeekend && d.key === clock.dayKey;
     gridHtml += `
       <div
-        class="week-day-head ${isToday ? 'week-day-head--today' : ''} ${colIdx === 4 ? 'week-col-fri' : ''}"
+        class="week-day-head ${isToday ? 'week-day-head--today' : ''} ${
+      colIdx === 4 ? 'week-col-fri' : ''
+    }"
         style="grid-row:1;grid-column:${colIdx + 2}"
       >
-        ${d.short}
+        ${escapeHtml(d.short)}
       </div>
     `;
   });
 
-  // Map each slot to its visual grid row (row 2..11 accounting for 2 break divider rows)
   let currentRow = 2;
   for (const slot of schedule.slots) {
     const row = currentRow;
     gridHtml += `
       <div class="week-time-cell mono" style="grid-row:${row};grid-column:1">
-        <span>${slot.start}</span>
+        <span>${escapeHtml(slot.start)}</span>
       </div>
     `;
 
@@ -535,9 +574,7 @@ function renderWeekView(schedule, clock) {
       const primaryCode = cell.courses[0];
       const primaryCourse = schedule.courses[primaryCode];
       const codeLabel = cell.isSplitLab ? 'LAB ×2' : primaryCode;
-      const subLabel = cell.isSplitLab
-        ? 'Comm / DSP'
-        : primaryCourse.shortTitle;
+      const subLabel = cell.isSplitLab ? 'Comm / DSP' : primaryCourse.shortTitle;
 
       const btnClasses = [
         'week-cell-btn',
@@ -548,29 +585,19 @@ function renderWeekView(schedule, clock) {
         .filter(Boolean)
         .join(' ');
 
-      const payload = escapeHtml(
-        JSON.stringify({
-          dayKey: d.key,
-          courses: cell.courses,
-          isSplitLab: cell.isSplitLab,
-          start: cell.start,
-          end: cell.end,
-          slotIds: cell.slotIds
-        })
-      );
-
       gridHtml += `
         <button
           type="button"
           class="${btnClasses}"
           style="grid-row:${row} / span ${cell.span};grid-column:${col};--rail-color:${getCourseRailVar(
-            primaryCode
-          )}"
+        primaryCode
+      )}"
           data-action="open-cell"
-          data-cell="${payload}"
-          aria-label="${escapeHtml(d.label)} ${cell.start} to ${cell.end}: ${escapeHtml(
-            cell.isSplitLab ? 'Split Lab' : primaryCourse.title
-          )}"
+          data-day="${escapeHtml(d.key)}"
+          data-slot="${slot.id}"
+          aria-label="${escapeHtml(d.label)} ${escapeHtml(cell.start)} to ${escapeHtml(
+        cell.end
+      )}: ${escapeHtml(cell.isSplitLab ? 'Split Lab' : primaryCourse.title)}"
         >
           <span class="week-cell-code mono">${escapeHtml(codeLabel)}</span>
           <span class="week-cell-sub">${escapeHtml(subLabel)}</span>
@@ -584,7 +611,7 @@ function renderWeekView(schedule, clock) {
     if (brk) {
       gridHtml += `
         <div class="week-break-row" style="grid-row:${currentRow};grid-column:1 / -1">
-          <span class="mono">${brk.start}–${brk.end}</span>
+          <span class="mono">${escapeHtml(brk.start)}–${escapeHtml(brk.end)}</span>
           <span>·</span>
           <span>${escapeHtml(brk.label)}</span>
         </div>
@@ -594,7 +621,9 @@ function renderWeekView(schedule, clock) {
   }
 
   viewEl.innerHTML = `
-    <p class="week-note">Tap any class for faculty and venue details. Slots 1–8 (${schedule.meta.academicDay.start}–${schedule.meta.academicDay.end}).</p>
+    <p class="week-note">Tap any class for faculty and venue details. Slots 1–8 (${escapeHtml(
+      schedule.meta.academicDay.start
+    )}–${escapeHtml(schedule.meta.academicDay.end)}).</p>
     <div class="week-grid-card">
       <div class="week-grid" role="grid" aria-label="Weekly timetable">
         ${gridHtml}
@@ -604,7 +633,7 @@ function renderWeekView(schedule, clock) {
 }
 
 /* ==========================================================================
-   Courses Tab View
+   Courses Tab View (Uses Precomputed Hours & Days)
    ========================================================================== */
 
 function renderCoursesView(schedule) {
@@ -616,16 +645,19 @@ function renderCoursesView(schedule) {
       const course = schedule.courses[code];
       const hrs = weeklyHours[code] || 0;
       const hrsLabel = Number.isInteger(hrs) ? `${hrs} hr / wk` : `${hrs.toFixed(1)} hr / wk`;
-      const days = getCourseScheduledDays(schedule, code);
+      const days = appState.courseDaysMap.get(code) || [];
+      const railVar = getCourseRailVar(code);
 
       return `
-        <article class="course-card" style="--rail-color:${getCourseRailVar(code)}">
+        <article class="course-card" style="--rail-color:${railVar}">
           <div class="course-card-top">
-            <span class="class-code mono" style="color:${getCourseRailVar(code)}">${escapeHtml(code)}</span>
+            <span class="class-code mono" style="color:${railVar}">${escapeHtml(code)}</span>
             <span class="course-hours mono">${escapeHtml(hrsLabel)}</span>
           </div>
           <h2 class="class-title">${escapeHtml(course.title)}</h2>
-          <div class="course-days-row">${escapeHtml(days.join(' · '))}${course.type === 'lab' ? ' · Split batch lab' : ''}</div>
+          <div class="course-days-row">${escapeHtml(days.join(' · '))}${
+        course.type === 'lab' ? ' · Split batch lab' : ''
+      }</div>
           <div class="class-footer">
             <span class="class-faculty">${icon('user', 14)} ${escapeHtml(course.faculty)}</span>
             ${renderVenuePillHtml(course)}
@@ -639,10 +671,13 @@ function renderCoursesView(schedule) {
 }
 
 /* ==========================================================================
-   Bottom Navigation Bar
+   Bottom Navigation Bar (Only Re-renders When Active Tab Changes)
    ========================================================================== */
 
-function renderTabBar() {
+function renderTabBar(force = false) {
+  if (!force && appState.lastRenderedTab === appState.activeTab) return;
+  appState.lastRenderedTab = appState.activeTab;
+
   const tabs = [
     { id: 'today', label: 'Today', iconName: 'today' },
     { id: 'week', label: 'Week', iconName: 'week' },
@@ -762,8 +797,8 @@ function renderSheet() {
       <div class="sheet-section">
         <div class="sheet-label">
           <span>Preview Time of Day</span>
-          <span class="mono" id="preview-readout" style="color:var(--accent)">${formatMinutesToHHMM(
-            sliderValue
+          <span class="mono" id="preview-readout" style="color:var(--accent)">${escapeHtml(
+            formatMinutesToHHMM(sliderValue)
           )} · ${escapeHtml(atmo.periodLabel)}</span>
         </div>
         <div class="time-slider-wrap">
@@ -784,7 +819,9 @@ function renderSheet() {
               (p) => `
               <button
                 type="button"
-                class="time-preset-btn ${prefs.previewMinutes === p.min ? 'time-preset-btn--active' : ''}"
+                class="time-preset-btn ${
+                  prefs.previewMinutes === p.min ? 'time-preset-btn--active' : ''
+                }"
                 data-action="set-preview-time"
                 data-minutes="${p.min}"
               >
@@ -868,6 +905,7 @@ function renderSheet() {
     const blocksHtml = courses
       .map((code) => {
         const c = appState.schedule.courses[code];
+        const railVar = getCourseRailVar(code);
         return `
           <div class="sheet-section">
             <div class="detail-rows">
@@ -877,7 +915,7 @@ function renderSheet() {
               </div>
               <div class="detail-row">
                 <span class="detail-key">Code</span>
-                <span class="detail-val mono" style="color:${getCourseRailVar(code)}">${escapeHtml(code)}</span>
+                <span class="detail-val mono" style="color:${railVar}">${escapeHtml(code)}</span>
               </div>
               <div class="detail-row">
                 <span class="detail-key">Faculty</span>
@@ -907,7 +945,9 @@ function renderSheet() {
         <div class="detail-rows">
           <div class="detail-row">
             <span class="detail-key">Schedule</span>
-            <span class="detail-val mono">${escapeHtml(getDayLabel(dayKey))} · ${start}–${end}</span>
+            <span class="detail-val mono">${escapeHtml(getDayLabel(dayKey))} · ${escapeHtml(
+      start
+    )}–${escapeHtml(end)}</span>
           </div>
         </div>
       </div>
@@ -917,13 +957,14 @@ function renderSheet() {
 }
 
 /* ==========================================================================
-   Full Render Pipeline
+   Full Render Pipeline & Minute-Aligned Live Tick
    ========================================================================== */
 
 function renderApp() {
   if (!appState.schedule) return;
   const prefs = store.getState();
   const clock = getClockNow(appState.schedule.meta.timezone, prefs.previewMinutes);
+  appState.lastLiveMinuteKey = `${clock.dayKey}:${clock.minutes}`;
 
   if (!appState.selectedDay) {
     appState.selectedDay = clock.isWeekend ? 'mon' : clock.dayKey;
@@ -942,12 +983,34 @@ function renderApp() {
   }
 
   if (appState.sheet && appState.sheet.type === 'settings') {
-    // Update live readout inside Settings if open without breaking slider drag focus
     const readout = document.getElementById('preview-readout');
     if (readout) {
       readout.textContent = `${clock.timeLabel} · ${atmo.periodLabel}`;
     }
   }
+}
+
+function scheduleNextMinuteTick() {
+  if (appState.liveTimerId !== null) {
+    window.clearTimeout(appState.liveTimerId);
+    appState.liveTimerId = null;
+  }
+  if (!appState.schedule) return;
+
+  const clock = getClockNow(appState.schedule.meta.timezone, null);
+  // Wake up cleanly 250ms after the next minute boundary (zero wasted 15s repaints)
+  const msUntilNextMinute = Math.max(1000, (60 - clock.seconds) * 1000 + 250);
+
+  appState.liveTimerId = window.setTimeout(() => {
+    if (store.getState().previewMinutes === null && document.visibilityState === 'visible') {
+      const nextClock = getClockNow(appState.schedule.meta.timezone, null);
+      const nextKey = `${nextClock.dayKey}:${nextClock.minutes}`;
+      if (nextKey !== appState.lastLiveMinuteKey) {
+        renderApp();
+      }
+    }
+    scheduleNextMinuteTick();
+  }, msUntilNextMinute);
 }
 
 /* ==========================================================================
@@ -970,16 +1033,7 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  if (action === 'select-day') {
-    const day = target.dataset.day;
-    if (WEEKDAYS.includes(day)) {
-      appState.selectedDay = day;
-      renderApp();
-    }
-    return;
-  }
-
-  if (action === 'jump-day') {
+  if (action === 'select-day' || action === 'jump-day') {
     const day = target.dataset.day;
     if (WEEKDAYS.includes(day)) {
       appState.selectedDay = day;
@@ -1000,7 +1054,7 @@ document.addEventListener('click', (event) => {
 
   if (action === 'edit-venue') {
     const code = target.dataset.course;
-    if (code) {
+    if (code && SAFE_CODE_RE.test(code)) {
       openSheet({ type: 'venue', code });
     }
     return;
@@ -1008,7 +1062,7 @@ document.addEventListener('click', (event) => {
 
   if (action === 'reset-venue') {
     const code = target.dataset.course;
-    if (code) {
+    if (code && SAFE_CODE_RE.test(code)) {
       store.resetCustomVenue(code);
       closeSheet();
     }
@@ -1016,11 +1070,11 @@ document.addEventListener('click', (event) => {
   }
 
   if (action === 'open-cell') {
-    try {
-      const cell = JSON.parse(target.dataset.cell);
+    const day = target.dataset.day;
+    const slot = target.dataset.slot;
+    const cell = appState.weekCellLookup.get(`${day}:${slot}`);
+    if (cell) {
       openSheet({ type: 'detail', cell });
-    } catch {
-      // ignore malformed payload
     }
     return;
   }
@@ -1040,30 +1094,46 @@ document.addEventListener('click', (event) => {
   if (action === 'set-preview-time') {
     const mins = Number(target.dataset.minutes);
     if (Number.isFinite(mins)) {
-      store.setPreviewMinutes(mins);
+      store.setPreviewMinutes(mins, { persist: true });
       renderSheet();
     }
     return;
   }
 
   if (action === 'reset-live-time') {
-    store.setPreviewMinutes(null);
+    store.setPreviewMinutes(null, { persist: true });
     renderSheet();
     return;
   }
 });
 
+// rAF-throttled live preview during drag; persists to localStorage on release ('change')
 sheetDialogEl.addEventListener('input', (event) => {
   if (event.target && event.target.id === 'time-preview-slider') {
     const mins = Number(event.target.value);
-    store.setPreviewMinutes(mins);
+    appState.pendingSliderMinutes = mins;
 
-    // Sync active preset state & reset button without re-creating slider DOM during drag
     const resetBtn = sheetDialogEl.querySelector('[data-action="reset-live-time"]');
     if (resetBtn) resetBtn.disabled = false;
     sheetDialogEl.querySelectorAll('.time-preset-btn').forEach((btn) => {
       btn.classList.toggle('time-preset-btn--active', Number(btn.dataset.minutes) === mins);
     });
+
+    if (appState.sliderRafId === null) {
+      appState.sliderRafId = window.requestAnimationFrame(() => {
+        appState.sliderRafId = null;
+        if (appState.pendingSliderMinutes !== null) {
+          store.setPreviewMinutes(appState.pendingSliderMinutes, { persist: false });
+        }
+      });
+    }
+  }
+});
+
+sheetDialogEl.addEventListener('change', (event) => {
+  if (event.target && event.target.id === 'time-preview-slider') {
+    const mins = Number(event.target.value);
+    store.setPreviewMinutes(mins, { persist: true });
   }
 });
 
@@ -1110,8 +1180,12 @@ async function registerServiceWorker() {
     return;
   }
   try {
-    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
-    appState.swStatus = reg.active || reg.installing || reg.waiting ? 'Offline cache ready' : 'Service worker active';
+    const reg = await navigator.serviceWorker.register('./sw.js', {
+      scope: './',
+      updateViaCache: 'none'
+    });
+    appState.swStatus =
+      reg.active || reg.installing || reg.waiting ? 'Offline cache ready' : 'Service worker active';
   } catch {
     appState.swStatus = 'Online only';
   }
@@ -1119,23 +1193,25 @@ async function registerServiceWorker() {
 
 async function init() {
   try {
-    const response = await fetch('./schedule.json');
+    const response = await fetch('./schedule.json', { credentials: 'same-origin' });
     if (!response.ok) throw new Error('Failed to load schedule.json');
-    appState.schedule = await response.json();
+    const raw = await response.json();
+    appState.schedule = validateSchedule(raw);
+    appState.courseDaysMap = precomputeCourseDays(appState.schedule);
 
     renderApp();
     registerServiceWorker();
-
-    // Live 15-second tick so countdowns & atmospheric gradient stay accurate
-    window.setInterval(() => {
-      if (store.getState().previewMinutes === null) {
-        renderApp();
-      }
-    }, 15000);
+    scheduleNextMinuteTick();
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        renderApp();
+        if (store.getState().previewMinutes === null) {
+          const nextClock = getClockNow(appState.schedule.meta.timezone, null);
+          if (`${nextClock.dayKey}:${nextClock.minutes}` !== appState.lastLiveMinuteKey) {
+            renderApp();
+          }
+        }
+        scheduleNextMinuteTick();
       }
     });
   } catch (err) {

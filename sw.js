@@ -1,10 +1,11 @@
 /* ==========================================================================
-   Timetable PWA — Offline-First Service Worker (Role 2)
-   Cache-first strategy for static shell + schedule.json with clean versioned
-   cache invalidation so the app opens instantaneously in airplane mode.
+   Timetable PWA — Offline-First Service Worker (Hardened v3)
+   - Strict allowlist precache (zero unbounded dynamic cache growth)
+   - Cache-first for static app shell + icons
+   - Stale-While-Revalidate for schedule.json (instant offline + fresh updates)
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v2';
+const CACHE_VERSION = 'timetable-pwa-v4';
 
 const PRECACHE_ASSETS = [
   './',
@@ -13,6 +14,7 @@ const PRECACHE_ASSETS = [
   './schedule.json',
   './styles/tokens.css',
   './styles/app.css',
+  './js/theme-init.js',
   './js/store.js',
   './js/time-engine.js',
   './js/icons.js',
@@ -22,6 +24,16 @@ const PRECACHE_ASSETS = [
   './icons/icon-512.png',
   './icons/favicon.svg'
 ];
+
+// Build strict normalized pathname allowlist scoped to this SW registration
+const ALLOWED_PATHNAMES = new Set(
+  PRECACHE_ASSETS.map((asset) => new URL(asset, self.registration.scope).pathname)
+);
+const SCHEDULE_PATHNAME = new URL('./schedule.json', self.registration.scope).pathname;
+
+function isValidCacheableResponse(response) {
+  return Boolean(response && response.status === 200 && response.type === 'basic');
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -60,7 +72,7 @@ self.addEventListener('fetch', (event) => {
       caches.match('./index.html', { ignoreSearch: true }).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
-            if (response && response.ok) {
+            if (isValidCacheableResponse(response)) {
               const copy = response.clone();
               caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy));
             }
@@ -74,19 +86,40 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for all local static assets and schedule.json
+  // Strictly ignore non-allowlisted paths so arbitrary URLs cannot bloat cache
+  if (!ALLOWED_PATHNAMES.has(url.pathname)) return;
+
+  // Stale-While-Revalidate for schedule.json (instant offline startup + fresh semester updates)
+  if (url.pathname === SCHEDULE_PATHNAME) {
+    event.respondWith(
+      caches.open(CACHE_VERSION).then((cache) =>
+        cache.match('./schedule.json').then((cached) => {
+          const networkPromise = fetch(request)
+            .then((response) => {
+              if (isValidCacheableResponse(response)) {
+                cache.put('./schedule.json', response.clone());
+              }
+              return response;
+            })
+            .catch(() => cached);
+
+          return cached || networkPromise;
+        })
+      )
+    );
+    return;
+  }
+
+  // Cache-first for immutable static app shell assets & icons
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then((cached) => {
-      if (cached) {
-        return cached;
-      }
+    caches.match(url.pathname).then((cached) => {
+      if (cached) return cached;
 
       return fetch(request).then((response) => {
-        if (!response || !response.ok || response.type !== 'basic') {
-          return response;
+        if (isValidCacheableResponse(response)) {
+          const copy = response.clone();
+          caches.open(CACHE_VERSION).then((cache) => cache.put(url.pathname, copy));
         }
-        const copy = response.clone();
-        caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
         return response;
       });
     })

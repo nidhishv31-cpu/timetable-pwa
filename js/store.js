@@ -1,10 +1,14 @@
 /* ==========================================================================
-   Timetable PWA — Persistent State Store (Role 2)
-   Manages theme preference, lab batch selection, custom rotation venues,
-   and optional preview time override in localStorage.
+   Timetable PWA — Persistent State Store (Hardened)
+   Manages theme preference, lab batch selection, sanitized custom venues,
+   and preview time override in localStorage with strict schema validation.
    ========================================================================== */
 
 const STORAGE_KEY = 'timetable.sectionA.v1';
+const MAX_VENUE_LENGTH = 48;
+const SAFE_COURSE_CODE_RE = /^[A-Z0-9]{2,16}$/;
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const DEFAULT_PREFS = Object.freeze({
   theme: 'auto',          // 'auto' | 'light' | 'dark'
@@ -13,18 +17,38 @@ const DEFAULT_PREFS = Object.freeze({
   previewMinutes: null    // null (live) | 0..1439
 });
 
+function sanitizeVenueText(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(CONTROL_CHARS_RE, '').trim().slice(0, MAX_VENUE_LENGTH);
+}
+
+function sanitizeCustomVenues(rawVenues) {
+  const clean = {};
+  if (!rawVenues || typeof rawVenues !== 'object' || Array.isArray(rawVenues)) {
+    return clean;
+  }
+  for (const key of Object.keys(rawVenues)) {
+    if (FORBIDDEN_KEYS.has(key) || !SAFE_COURSE_CODE_RE.test(key)) continue;
+    const sanitized = sanitizeVenueText(rawVenues[key]);
+    if (sanitized) {
+      clean[key] = sanitized;
+    }
+  }
+  return clean;
+}
+
 function safeRead() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS, customVenues: {} };
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...DEFAULT_PREFS, customVenues: {} };
+    }
     return {
       theme: ['auto', 'light', 'dark'].includes(parsed.theme) ? parsed.theme : 'auto',
       labBatch: ['both', 'mon-comm', 'mon-dsp'].includes(parsed.labBatch) ? parsed.labBatch : 'both',
-      customVenues:
-        parsed.customVenues && typeof parsed.customVenues === 'object'
-          ? { ...parsed.customVenues }
-          : {},
+      customVenues: sanitizeCustomVenues(parsed.customVenues),
       previewMinutes:
         typeof parsed.previewMinutes === 'number' &&
         Number.isFinite(parsed.previewMinutes) &&
@@ -66,6 +90,7 @@ export function createStore() {
 
     setTheme(theme) {
       if (!['auto', 'light', 'dark'].includes(theme)) return;
+      if (state.theme === theme) return;
       state = { ...state, theme };
       safeWrite(state);
       notify();
@@ -73,18 +98,26 @@ export function createStore() {
 
     setLabBatch(labBatch) {
       if (!['both', 'mon-comm', 'mon-dsp'].includes(labBatch)) return;
+      if (state.labBatch === labBatch) return;
       state = { ...state, labBatch };
       safeWrite(state);
       notify();
     },
 
     setCustomVenue(courseCode, value) {
-      const trimmed = String(value || '').trim();
+      if (
+        typeof courseCode !== 'string' ||
+        FORBIDDEN_KEYS.has(courseCode) ||
+        !SAFE_COURSE_CODE_RE.test(courseCode)
+      ) {
+        return;
+      }
+      const sanitized = sanitizeVenueText(value);
       const nextVenues = { ...state.customVenues };
-      if (!trimmed) {
+      if (!sanitized) {
         delete nextVenues[courseCode];
       } else {
-        nextVenues[courseCode] = trimmed;
+        nextVenues[courseCode] = sanitized;
       }
       state = { ...state, customVenues: nextVenues };
       safeWrite(state);
@@ -92,6 +125,14 @@ export function createStore() {
     },
 
     resetCustomVenue(courseCode) {
+      if (
+        typeof courseCode !== 'string' ||
+        FORBIDDEN_KEYS.has(courseCode) ||
+        !SAFE_COURSE_CODE_RE.test(courseCode)
+      ) {
+        return;
+      }
+      if (!Object.prototype.hasOwnProperty.call(state.customVenues, courseCode)) return;
       const nextVenues = { ...state.customVenues };
       delete nextVenues[courseCode];
       state = { ...state, customVenues: nextVenues };
@@ -99,14 +140,19 @@ export function createStore() {
       notify();
     },
 
-    setPreviewMinutes(minutes) {
+    setPreviewMinutes(minutes, options = { persist: true }) {
       const next =
         minutes === null || minutes === undefined
           ? null
           : Math.max(0, Math.min(1439, Math.round(minutes)));
+      const changed = state.previewMinutes !== next;
       state = { ...state, previewMinutes: next };
-      safeWrite(state);
-      notify();
+      if (options.persist !== false) {
+        safeWrite(state);
+      }
+      if (changed) {
+        notify();
+      }
     }
   };
 }

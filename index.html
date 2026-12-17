@@ -4,7 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Offline-first college timetable for Section A, Vidyut Vihar.">
-  <meta name="theme-color" content="#FDFBF7" id="meta-theme-color">
+  <meta name="referrer" content="no-referrer">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+  >
+  <meta name="theme-color" content="#FFF0E3" id="meta-theme-color">
 
   <!-- iOS Home Screen PWA Metadata (intentionally omits black-translucent) -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,28 +21,22 @@
 
   <title>Timetable · Section A</title>
 
-  <!-- Anti-FOUC theme bootstrap: resolves saved/system theme before first paint -->
-  <script>
-    (function () {
-      try {
-        var raw = localStorage.getItem('timetable.sectionA.v1');
-        var prefs = raw ? JSON.parse(raw) : {};
-        var pref = prefs.theme || 'auto';
-        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        var resolved = pref === 'dark' || (pref === 'auto' && prefersDark) ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', resolved);
-        var meta = document.getElementById('meta-theme-color');
-        if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0F141C' : '#FDFBF7');
-      } catch (e) {}
-    })();
-  </script>
+  <!-- External render-blocking theme bootstrap (strict CSP compliant, zero FOUC) -->
+  <script src="./js/theme-init.js"></script>
+
+  <!-- Preload critical data & ES modules to eliminate network waterfall -->
+  <link rel="preload" href="./schedule.json" as="fetch" crossorigin="anonymous">
+  <link rel="modulepreload" href="./js/app.js">
+  <link rel="modulepreload" href="./js/store.js">
+  <link rel="modulepreload" href="./js/time-engine.js">
+  <link rel="modulepreload" href="./js/icons.js">
 
   <link rel="stylesheet" href="./styles/tokens.css">
   <link rel="stylesheet" href="./styles/app.css">
 </head>
 <body>
   <div class="app-shell" id="app-shell">
-    <header class="atmo-header" id="atmo-header"></header>
+    <header class="atmo-header atmo-header--today" id="atmo-header"></header>
     <main class="view-container" id="view-container" aria-live="polite"></main>
   </div>
 

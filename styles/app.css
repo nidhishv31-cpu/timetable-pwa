@@ -90,10 +90,15 @@ input:focus-visible {
 .atmo-header {
   position: relative;
   width: 100%;
+  min-height: 82px;
   background: linear-gradient(180deg, var(--hero-grad-start) 0%, var(--hero-grad-end) 100%);
   border-bottom: 1px solid var(--border-hairline);
   padding: calc(14px + var(--safe-top)) var(--space-4) var(--space-4);
   transition: border-color 240ms var(--ease-out);
+}
+
+.atmo-header--today {
+  min-height: 248px;
 }
 
 .header-bar {
@@ -465,6 +470,7 @@ input:focus-visible {
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
+  contain: layout style;
   transition:
     transform var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
@@ -659,6 +665,7 @@ input:focus-visible {
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
+  contain: layout style;
 }
 
 .week-grid {
@@ -723,11 +730,11 @@ input:focus-visible {
 }
 
 .week-cell-empty--today {
-  background: rgba(10, 95, 214, 0.028);
+  background: rgba(173, 75, 0, 0.035);
 }
 
 [data-theme="dark"] .week-cell-empty--today {
-  background: rgba(92, 164, 255, 0.04);
+  background: rgba(255, 159, 10, 0.05);
 }
 
 .week-cell-btn {
@@ -768,11 +775,11 @@ input:focus-visible {
 }
 
 .week-cell-btn--today {
-  background: rgba(10, 95, 214, 0.035);
+  background: rgba(173, 75, 0, 0.045);
 }
 
 [data-theme="dark"] .week-cell-btn--today {
-  background: rgba(92, 164, 255, 0.055);
+  background: rgba(255, 159, 10, 0.07);
 }
 
 .week-cell-btn--now {
@@ -837,6 +844,7 @@ input:focus-visible {
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
+  contain: layout style;
 }
 
 .course-card::before {

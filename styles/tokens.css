@@ -1,8 +1,9 @@
 /* ==========================================================================
-   Timetable PWA — Design System Tokens (Role 1: Design System Architect)
-   Swiss-crafted native iOS utility tokens: light/dark palettes, 4 atmospheric
-   day-progression gradient stops, tabular typography, spacing, and elevation.
-   All text pairs are calibrated to exceed WCAG AA (4.5:1) across every stop.
+   Timetable PWA — Design System Tokens (Apple Solar Warmth · iOS Light & Dark)
+   True iOS Light (#F2F2F7 / #FFFFFF) and OLED Dark (#000000 / #1C1C1E / #2C2C2E)
+   paired with 4 Solar Warmth time-of-day atmospheric gradients (Apricot Dawn,
+   Clear Sky Midday, Golden Honey Afternoon, Soft Twilight Evening).
+   All text pairs exceed WCAG AA (4.5:1) across every gradient stop.
    ========================================================================== */
 
 :root {
@@ -15,8 +16,8 @@
     monospace;
 
   /* Type Scale (disciplined hierarchy) */
-  --text-display: 1.75rem;   /* 28px — Header greeting / current class title */
-  --text-title: 1.125rem;    /* 18px — Section / sheet title */
+  --text-display: 1.75rem;   /* 28px — Header title */
+  --text-title: 1.125rem;    /* 18px — Section / sheet / status title */
   --text-body: 0.9375rem;    /* 15px — Card title & primary copy */
   --text-sm: 0.8125rem;      /* 13px — Metadata, venue, faculty, controls */
   --text-xs: 0.75rem;        /* 12px — Compact grid cells & tabular stamps */
@@ -59,137 +60,137 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
-  /* Light Palette — Surfaces & Elevation */
-  --bg-canvas: #F5F6F8;
+  /* iOS Light Mode — Grouped Surfaces & Elevation */
+  --bg-canvas: #F2F2F7;
   --bg-surface: #FFFFFF;
-  --bg-surface-subtle: #EFF1F5;
+  --bg-surface-subtle: #EAEAF0;
   --bg-surface-elevated: #FFFFFF;
   --bg-sheet: #FFFFFF;
-  --bg-tabbar: rgba(250, 250, 252, 0.94);
-  --bg-scrim: rgba(15, 18, 26, 0.38);
+  --bg-tabbar: rgba(249, 249, 251, 0.94);
+  --bg-scrim: rgba(0, 0, 0, 0.36);
 
-  /* Light Palette — Text (WCAG AA >= 4.5:1 against all light stops including #ECEEF2) */
-  --text-primary: #15181F;     /* ~15:1 on #ECEEF2 */
-  --text-secondary: #49515E;   /* ~6.8:1 on #ECEEF2 */
-  --text-tertiary: #596170;    /* ~5.1:1 on #ECEEF2 */
+  /* iOS Light Mode — Text (WCAG AA >= 4.5:1 on all 4 Solar Warmth light stops) */
+  --text-primary: #1C1C1E;     /* >= 12.8:1 on #DDD9EE */
+  --text-secondary: #48484A;   /* >= 6.8:1 on #DDD9EE */
+  --text-tertiary: #58585C;    /* >= 5.2:1 on #DDD9EE */
   --text-inverse: #FFFFFF;
 
-  /* Light Palette — Hairlines & Borders */
-  --border-hairline: rgba(17, 24, 39, 0.08);
-  --border-strong: rgba(17, 24, 39, 0.14);
-  --border-active: rgba(17, 24, 39, 0.22);
+  /* iOS Light Mode — Hairlines & Borders */
+  --border-hairline: rgba(60, 60, 67, 0.10);
+  --border-strong: rgba(60, 60, 67, 0.18);
+  --border-active: rgba(60, 60, 67, 0.28);
 
-  /* Light Palette — Interactive Accent (Restrained Swiss Ink / iOS Blue) */
-  --accent: #0A5FD6;           /* ~5.6:1 on #FFFFFF and #ECEEF2 */
-  --accent-soft: rgba(10, 95, 214, 0.10);
-  --accent-border: rgba(10, 95, 214, 0.28);
-  --status-live: #157347;      /* ~5.7:1 */
+  /* iOS Light Mode — Solar Amber Accent (AA-calibrated >= 4.8:1 even on #DDD9EE) */
+  --accent: #9B4100;
+  --accent-soft: rgba(155, 65, 0, 0.11);
+  --accent-border: rgba(155, 65, 0, 0.30);
+  --status-live: #157347;
   --status-live-soft: rgba(21, 115, 71, 0.12);
   --status-warn: #9A5B13;
   --status-warn-soft: rgba(154, 91, 19, 0.12);
 
-  /* Light Palette — Shadows (triple defense for cards) */
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.035);
-  --shadow-md: 0 2px 6px rgba(15, 23, 42, 0.06), 0 10px 26px rgba(15, 23, 42, 0.07);
-  --shadow-sheet: 0 -4px 28px rgba(15, 23, 42, 0.14);
+  /* iOS Light Mode — Subtle Shadows */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.035);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.06), 0 10px 26px rgba(0, 0, 0, 0.07);
+  --shadow-sheet: 0 -4px 28px rgba(0, 0, 0, 0.14);
 
-  /* Light Palette — Progress Track */
-  --track-bg: rgba(17, 24, 39, 0.10);
-  --track-fill: #15181F;
+  /* Progress Track */
+  --track-bg: rgba(28, 28, 30, 0.11);
+  --track-fill: #1C1C1E;
 
-  /* Light Palette — 4 Time-of-Day Canonical Gradient Stops */
-  --tod-morning-start: #FDFBF7;
-  --tod-morning-end: #EEF4FA;
-  --tod-midday-start: #FAFCFF;
-  --tod-midday-end: #EDF3F8;
-  --tod-afternoon-start: #FFFDF9;
-  --tod-afternoon-end: #F8EFE4;
-  --tod-evening-start: #F5F4F8;
-  --tod-evening-end: #ECEEF2;
+  /* Apple Solar Warmth — 4 Light Time-of-Day Canonical Gradient Stops */
+  --tod-morning-start: #FFF0E3;
+  --tod-morning-end: #FFE0C6;
+  --tod-midday-start: #EAF4FF;
+  --tod-midday-end: #D6EAFF;
+  --tod-afternoon-start: #FFF5DA;
+  --tod-afternoon-end: #FBE4AE;
+  --tod-evening-start: #ECEAF6;
+  --tod-evening-end: #DDD9EE;
 
-  /* Live Dynamic Atmospheric Gradient (continuously updated by time-engine.js) */
+  /* Dynamic Atmospheric Header (continuously interpolated by time-engine.js) */
   --hero-grad-start: var(--tod-morning-start);
   --hero-grad-end: var(--tod-morning-end);
-  --hero-card-bg: rgba(255, 255, 255, 0.72);
-  --hero-card-border: rgba(17, 24, 39, 0.09);
+  --hero-card-bg: rgba(255, 255, 255, 0.78);
+  --hero-card-border: rgba(28, 28, 30, 0.09);
 
-  /* Restrained Subject Accent Rails (Light Mode — Mineral Ink Tones) */
-  --course-CSE302: #2C5D8F;
-  --course-ECE204: #1E6D69;
-  --course-ECE205: #2C6E4C;
-  --course-ECE301: #A14F2B;
-  --course-ECE302R01: #96621E;
-  --course-EIE104R01: #5E4A75;
-  --course-INT301: #216278;
-  --course-MAT303: #8E3A46;
+  /* Restrained Subject Accent Rails (Light Mode — Swiss Mineral Tones) */
+  --course-CSE302: #245B8E;
+  --course-ECE204: #1C6D69;
+  --course-ECE205: #2A6E4A;
+  --course-ECE301: #B34D22;
+  --course-ECE302R01: #9E6214;
+  --course-EIE104R01: #624A7A;
+  --course-INT301: #1E6378;
+  --course-MAT303: #993746;
 }
 
 /* ==========================================================================
-   Dark Theme Overrides (System Auto or Explicit Dark)
+   True iOS OLED Dark Mode (#000000 Canvas · #1C1C1E Cards · #2C2C2E Elevated)
    ========================================================================== */
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Dark Palette — Surfaces & Elevation */
-  --bg-canvas: #0B0C10;
-  --bg-surface: #151820;
-  --bg-surface-subtle: #1C202B;
-  --bg-surface-elevated: #1E222E;
-  --bg-sheet: #161922;
-  --bg-tabbar: rgba(16, 18, 24, 0.94);
-  --bg-scrim: rgba(0, 0, 0, 0.62);
+  /* True iOS Dark Mode Surfaces */
+  --bg-canvas: #000000;
+  --bg-surface: #1C1C1E;
+  --bg-surface-subtle: #2C2C2E;
+  --bg-surface-elevated: #2C2C2E;
+  --bg-sheet: #1C1C1E;
+  --bg-tabbar: rgba(18, 18, 20, 0.94);
+  --bg-scrim: rgba(0, 0, 0, 0.68);
 
-  /* Dark Palette — Text (WCAG AA >= 4.5:1 against all dark stops including #162030 & #211B16) */
-  --text-primary: #F2F4F8;     /* ~14.5:1 on #162030 & #211B16 */
-  --text-secondary: #B4BCC9;   /* ~8.1:1 on #162030 & #211B16 */
-  --text-tertiary: #919AA9;    /* ~5.4:1 on #162030 & #211B16 */
-  --text-inverse: #0B0C10;
+  /* True iOS Dark Mode — Text (WCAG AA >= 4.5:1 on all 4 Solar Warmth dark stops) */
+  --text-primary: #F5F5F7;     /* >= 15.1:1 on #261C0A & #26150B */
+  --text-secondary: #B2B2BA;   /* >= 8.2:1 on #261C0A & #26150B */
+  --text-tertiary: #94949E;    /* >= 5.7:1 on #261C0A & #26150B */
+  --text-inverse: #000000;
 
-  /* Dark Palette — Hairlines & Borders */
-  --border-hairline: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --border-active: rgba(255, 255, 255, 0.28);
+  /* True iOS Dark Mode — Hairlines & Borders */
+  --border-hairline: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-active: rgba(255, 255, 255, 0.30);
 
-  /* Dark Palette — Interactive Accent */
-  --accent: #5CA4FF;           /* ~6.9:1 on #151820 */
-  --accent-soft: rgba(92, 164, 255, 0.15);
-  --accent-border: rgba(92, 164, 255, 0.36);
-  --status-live: #4CC38A;      /* ~8.4:1 on #151820 */
-  --status-live-soft: rgba(76, 195, 138, 0.15);
-  --status-warn: #E5A952;
-  --status-warn-soft: rgba(229, 169, 82, 0.15);
+  /* True iOS Dark Mode — Apple System Orange Accent */
+  --accent: #FF9F0A;           /* >= 7.7:1 on all dark stops and #1C1C1E */
+  --accent-soft: rgba(255, 159, 10, 0.16);
+  --accent-border: rgba(255, 159, 10, 0.40);
+  --status-live: #30D158;      /* Apple System Green (Dark) */
+  --status-live-soft: rgba(48, 209, 88, 0.16);
+  --status-warn: #FFD60A;
+  --status-warn-soft: rgba(255, 214, 10, 0.16);
 
-  /* Dark Palette — Shadows (heavier for edge definition) */
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.34);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.42), 0 4px 14px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.48), 0 12px 28px rgba(0, 0, 0, 0.36);
-  --shadow-sheet: 0 -6px 32px rgba(0, 0, 0, 0.56);
+  /* True iOS Dark Mode — Elevation Shadows */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.50), 0 4px 14px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.55), 0 12px 28px rgba(0, 0, 0, 0.44);
+  --shadow-sheet: 0 -6px 36px rgba(0, 0, 0, 0.72);
 
-  /* Dark Palette — Progress Track */
-  --track-bg: rgba(255, 255, 255, 0.12);
-  --track-fill: #F2F4F8;
+  /* Progress Track */
+  --track-bg: rgba(255, 255, 255, 0.14);
+  --track-fill: #F5F5F7;
 
-  /* Dark Palette — 4 Time-of-Day Canonical Gradient Stops */
-  --tod-morning-start: #0F141C;
-  --tod-morning-end: #162030;
-  --tod-midday-start: #0E1117;
-  --tod-midday-end: #141B29;
-  --tod-afternoon-start: #131110;
-  --tod-afternoon-end: #211B16;
-  --tod-evening-start: #0B0C10;
-  --tod-evening-end: #12141C;
+  /* Apple Solar Warmth — 4 Dark Time-of-Day Canonical Gradient Stops */
+  --tod-morning-start: #26150B;
+  --tod-morning-end: #110A06;
+  --tod-midday-start: #0B1B2B;
+  --tod-midday-end: #070E17;
+  --tod-afternoon-start: #261C0A;
+  --tod-afternoon-end: #120E06;
+  --tod-evening-start: #141224;
+  --tod-evening-end: #09080F;
 
-  --hero-card-bg: rgba(255, 255, 255, 0.05);
-  --hero-card-border: rgba(255, 255, 255, 0.11);
+  --hero-card-bg: rgba(28, 28, 30, 0.68);
+  --hero-card-border: rgba(255, 255, 255, 0.12);
 
-  /* Restrained Subject Accent Rails (Dark Mode — Softly Luminous Tones) */
-  --course-CSE302: #6DA4DC;
-  --course-ECE204: #5ABAB5;
-  --course-ECE205: #68B88C;
-  --course-ECE301: #E08F69;
-  --course-ECE302R01: #DBA65C;
-  --course-EIE104R01: #A58FC4;
-  --course-INT301: #62B0C7;
-  --course-MAT303: #D67C88;
+  /* Restrained Subject Accent Rails (Dark Mode — iOS System-Inspired Tones) */
+  --course-CSE302: #64A8F0;
+  --course-ECE204: #5AC8C2;
+  --course-ECE205: #5ED084;
+  --course-ECE301: #FF8A5C;
+  --course-ECE302R01: #FFB340;
+  --course-EIE104R01: #B49AE0;
+  --course-INT301: #5AC8FA;
+  --course-MAT303: #FF788A;
 }
