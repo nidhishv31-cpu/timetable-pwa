@@ -5,7 +5,7 @@
    - Stale-While-Revalidate for schedule.json (instant offline + fresh updates)
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v16';
+const CACHE_VERSION = 'timetable-pwa-v17';
 
 const PRECACHE_ASSETS = [
   './',
@@ -45,7 +45,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_VERSION)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_ASSETS.map((asset) =>
+            cache.add(new Request(asset, { cache: 'reload' }))
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -78,22 +84,19 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: serve cached index.html immediately if offline
+  // Navigation requests: network-first so phones always pick up updates immediately,
+  // with instant fallback to cached index.html when offline.
   if (request.mode === 'navigate') {
     event.respondWith(
-      caches.match('./index.html', { ignoreSearch: true }).then((cached) => {
-        const networkFetch = fetch(request)
-          .then((response) => {
-            if (isValidCacheableResponse(response)) {
-              const copy = response.clone();
-              caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy));
-            }
-            return response;
-          })
-          .catch(() => cached);
-
-        return cached || networkFetch;
-      })
+      fetch(new Request(request.url, { cache: 'no-cache' }))
+        .then((response) => {
+          if (isValidCacheableResponse(response)) {
+            const copy = response.clone();
+            caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match('./index.html', { ignoreSearch: true }))
     );
     return;
   }
@@ -123,9 +126,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for immutable static app shell assets & icons
+  // Cache-first for static app shell assets & icons (ignoring ?v= query when matching cache)
   event.respondWith(
-    caches.match(url.pathname).then((cached) => {
+    caches.match(url.pathname, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
 
       return fetch(request).then((response) => {
