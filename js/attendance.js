@@ -13,10 +13,15 @@
 import { WEEKDAYS, resolveSlotCourses } from './time-engine.js';
 
 const ATTENDANCE_STORAGE_KEY = 'timetable.attendance.sectionE.even2027.v1';
+export const SEMESTER_START_ISO = '2027-01-04';
 const SAFE_KEY_RE = /^\d{4}-\d{2}-\d{2}\|[A-Z0-9]{2,16}\|[0-9-]{1,12}$/;
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const VALID_STATUSES = new Set(['present', 'absent', 'cancelled']);
 const VALID_TARGETS = [75, 80];
+
+export function isAttendanceDateAllowed(isoDate) {
+  return typeof isoDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(isoDate) && isoDate >= SEMESTER_START_ISO;
+}
 
 export const SASTRA_POLICY = Object.freeze({
   effectiveDate: 'Jan 28, 2026',
@@ -78,6 +83,8 @@ function sanitizeRecords(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
   for (const key of Object.keys(raw)) {
     if (!SAFE_KEY_RE.test(key)) continue;
+    const isoDate = key.slice(0, 10);
+    if (!isAttendanceDateAllowed(isoDate)) continue;
     const rec = raw[key];
     if (!rec || typeof rec !== 'object' || !VALID_STATUSES.has(rec.status)) continue;
     const hours =
@@ -127,7 +134,16 @@ function readAttendance() {
   try {
     const raw = window.localStorage.getItem(ATTENDANCE_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_DATA, records: {}, baselines: {} };
-    return sanitizePayload(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    const clean = sanitizePayload(parsed);
+    if (
+      parsed &&
+      parsed.records &&
+      Object.keys(parsed.records).length !== Object.keys(clean.records).length
+    ) {
+      writeAttendance(clean);
+    }
+    return clean;
   } catch {
     return { ...DEFAULT_DATA, records: {}, baselines: {} };
   }
@@ -181,14 +197,15 @@ export function createAttendanceStore() {
     },
 
     getRecord(isoDate, courseCode, slotIds) {
+      if (!isAttendanceDateAllowed(isoDate)) return null;
       return state.records[makeRecordKey(isoDate, courseCode, slotIds)] || null;
     },
 
     /**
-     * Marks a class session. Tapping the currently active status clears it.
+     * Marks a class session (only on or after Jan 4, 2027). Tapping the active status clears it.
      */
     toggleMark(isoDate, courseCode, slotIds, status, hours = 1) {
-      if (!VALID_STATUSES.has(status)) return;
+      if (!isAttendanceDateAllowed(isoDate) || !VALID_STATUSES.has(status)) return;
       const key = makeRecordKey(isoDate, courseCode, slotIds);
       if (!SAFE_KEY_RE.test(key)) return;
       const nextRecords = { ...state.records };
@@ -201,13 +218,14 @@ export function createAttendanceStore() {
     },
 
     /**
-     * Marks multiple sessions at once (e.g., "Mark All Present" for a day).
+     * Marks multiple sessions at once (only on or after Jan 4, 2027).
      */
     markMany(entries) {
       if (!Array.isArray(entries) || entries.length === 0) return;
       const nextRecords = { ...state.records };
       let changed = false;
       for (const item of entries) {
+        if (!isAttendanceDateAllowed(item.isoDate)) continue;
         const key = makeRecordKey(item.isoDate, item.courseCode, item.slotIds);
         if (!SAFE_KEY_RE.test(key) || !VALID_STATUSES.has(item.status)) continue;
         const hrs = Math.max(1, Math.min(4, Math.round(item.hours || 1)));
@@ -302,7 +320,7 @@ export function computeSemesterCourseTotals(schedule, calendar, labBatch = 'both
   const weekdayCounts = { mon: 0, tue: 0, wed: 0, thu: 0, fri: 0 };
   if (calendar && calendar.days) {
     for (const [iso, entry] of Object.entries(calendar.days)) {
-      if (entry.sem !== 'even' || typeof entry.wd !== 'number') continue;
+      if (entry.sem !== 'even' || typeof entry.wd !== 'number' || !isAttendanceDateAllowed(iso)) continue;
       let dayKey = entry.follows;
       if (!dayKey) {
         const dow = new Date(`${iso}T00:00:00Z`).getUTCDay();
@@ -371,6 +389,7 @@ export function computeCourseAttendance(courseCode, schedule, calendar, attendan
 
   for (const [key, rec] of Object.entries(attendanceState.records || {})) {
     const parsed = parseRecordKey(key);
+    if (!isAttendanceDateAllowed(parsed.isoDate)) continue;
     if (parsed.courseCode !== courseCode) continue;
     logs.push({ key, ...parsed, ...rec });
     if (rec.status === 'present') markedPresent += rec.hours;

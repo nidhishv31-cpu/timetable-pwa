@@ -9,10 +9,12 @@
 import { createStore } from './store.js';
 import {
   SASTRA_POLICY,
+  SEMESTER_START_ISO,
   computeCourseAttendance,
   computeOverallAttendance,
   createAttendanceStore,
   getWeekdayIsoInWeek,
+  isAttendanceDateAllowed,
   shiftIsoDate
 } from './attendance.js';
 import {
@@ -449,11 +451,21 @@ function formatBunkBadgeShort(stats) {
 }
 
 function renderAttendanceMarkRow(isoDate, courseCode, slotIds, courseStats) {
+  const statInfo = formatBunkBadgeShort(courseStats);
+
+  if (!isAttendanceDateAllowed(isoDate)) {
+    return `
+      <div class="att-mark-row">
+        <span class="att-locked-note">Counting starts Jan 4</span>
+        <span class="att-inline-meta mono ${statInfo.cls}">${escapeHtml(statInfo.text)}</span>
+      </div>
+    `;
+  }
+
   const slotPart = slotIds.join('-');
   const hours = slotIds.length;
   const rec = attendanceStore.getRecord(isoDate, courseCode, slotIds);
   const status = rec ? rec.status : null;
-  const statInfo = formatBunkBadgeShort(courseStats);
 
   return `
     <div class="att-mark-row">
@@ -675,7 +687,34 @@ function renderTodayView(schedule, clock) {
   const dateTag = activeCalDay && typeof activeCalDay.wd === 'number'
     ? `${formatIsoDateShort(activeIsoDate)} · D${activeCalDay.wd}`
     : formatIsoDateShort(activeIsoDate);
+  const canMark = isAttendanceDateAllowed(activeIsoDate);
+  const canStepBack = activeIsoDate > SEMESTER_START_ISO;
   const showTodayJump = activeIsoDate !== clock.isoDate;
+
+  const primaryActionBtn = canMark
+    ? `
+        <button
+          type="button"
+          class="att-mini-btn att-mini-btn--live"
+          data-action="mark-all-present"
+          data-iso="${escapeHtml(activeIsoDate)}"
+          data-day="${escapeHtml(dayKey)}"
+        >
+          ${icon('check', 13)}
+          <span>All Present</span>
+        </button>
+      `
+    : `
+        <button
+          type="button"
+          class="att-mini-btn att-mini-btn--live"
+          data-action="jump-sem-start"
+          aria-label="Jump to Jan 4, Even Sem Day 1"
+        >
+          <span>Jan 4 · D1</span>
+          ${icon('arrowRight', 13)}
+        </button>
+      `;
 
   viewEl.innerHTML = `
     <div class="day-selector" role="tablist" aria-label="Select weekday">
@@ -683,7 +722,14 @@ function renderTodayView(schedule, clock) {
     </div>
     <div class="att-day-bar" aria-label="Attendance date selector">
       <div class="att-date-nav">
-        <button type="button" class="att-step-btn" data-action="step-date" data-delta="-1" aria-label="Previous day">
+        <button
+          type="button"
+          class="att-step-btn"
+          data-action="step-date"
+          data-delta="-1"
+          aria-label="Previous day"
+          ${canStepBack ? '' : 'disabled'}
+        >
           ${icon('chevronLeft', 16)}
         </button>
         <span class="att-date-label mono">${escapeHtml(dateTag)}</span>
@@ -697,16 +743,7 @@ function renderTodayView(schedule, clock) {
             ? '<button type="button" class="att-mini-btn" data-action="reset-date-today">Today</button>'
             : ''
         }
-        <button
-          type="button"
-          class="att-mini-btn att-mini-btn--live"
-          data-action="mark-all-present"
-          data-iso="${escapeHtml(activeIsoDate)}"
-          data-day="${escapeHtml(dayKey)}"
-        >
-          ${icon('check', 13)}
-          <span>All Present</span>
-        </button>
+        ${primaryActionBtn}
       </div>
     </div>
     <div class="timeline-head">
@@ -1185,7 +1222,7 @@ function formatCourseBunkPill(stats) {
   };
 }
 
-function renderCoursesView(schedule) {
+function renderCoursesView(schedule, clock) {
   const prefs = store.getState();
   const attState = attendanceStore.getState();
   const overall = computeOverallAttendance(schedule, appState.calendar, attState, prefs.labBatch);
@@ -1196,7 +1233,9 @@ function renderCoursesView(schedule) {
   const overallSub =
     overall.totalConducted > 0
       ? `${overall.totalAttended} / ${overall.totalConducted} hrs attended · ${overall.totalAbsent} missed`
-      : 'Mark classes on Today to start tracking live %';
+      : clock && !isAttendanceDateAllowed(clock.isoDate)
+        ? 'Counting starts Mon, Jan 4, 2027 (Even Sem Day 1)'
+        : 'Mark classes on Today to start tracking live %';
   const bandPillCls = `att-band-pill att-band-pill--${overall.band.tone}`;
   const bandText =
     overall.overallPct === null
@@ -1572,7 +1611,7 @@ function renderSheet() {
         </p>
         <div class="policy-band-list">${bandsHtml}</div>
         <p class="sheet-helper" style="margin-top:12px">
-          Bunks left are calculated per course against all 75 Even Sem 2027 working days (including working Saturdays), minus any classes marked Off.
+          Attendance counting starts Monday, Jan 4, 2027 (Even Sem Day 1); dates before Jan 4 are not counted. Bunks left are calculated per course against all 75 Even Sem 2027 working days (including working Saturdays), minus any classes marked Off.
         </p>
       </div>
     `;
@@ -1604,6 +1643,10 @@ function renderSheet() {
         )} hr)`
       : `${Math.max(0, stats.semesterBunksLeft)} hr`;
 
+    const emptyLogMsg = !isAttendanceDateAllowed(clock.isoDate)
+      ? 'Attendance counting starts Mon, Jan 4, 2027 (Even Sem Day 1).'
+      : 'No sessions marked yet. Use Present / Absent / Off on the Today tab.';
+
     const logsHtml =
       stats.logs.length > 0
         ? stats.logs
@@ -1633,7 +1676,7 @@ function renderSheet() {
               `;
             })
             .join('')
-        : '<p class="sheet-helper" style="margin-top:0">No sessions marked yet. Use Present / Absent / Off on the Today tab.</p>';
+        : `<p class="sheet-helper" style="margin-top:0">${escapeHtml(emptyLogMsg)}</p>`;
 
     sheetDialogEl.innerHTML = `
       <div class="sheet-grab" aria-hidden="true"></div>
@@ -1968,7 +2011,7 @@ function renderApp() {
   } else if (appState.activeTab === 'calendar') {
     renderCalendarView(appState.calendar, clock);
   } else {
-    renderCoursesView(appState.schedule);
+    renderCoursesView(appState.schedule, clock);
   }
 
   if (appState.sheet && appState.sheet.type === 'settings') {
@@ -2047,11 +2090,19 @@ document.addEventListener('click', (event) => {
     const delta = Number(target.dataset.delta);
     if (delta === -1 || delta === 1) {
       const curIso = appState.selectedDate || getClockNow(appState.schedule.meta.timezone).isoDate;
+      if (delta === -1 && curIso <= SEMESTER_START_ISO) return;
       const nextIso = shiftIsoDate(curIso, delta);
       appState.selectedDate = nextIso;
       appState.selectedDay = resolveWeekdayForIso(nextIso);
       renderApp();
     }
+    return;
+  }
+
+  if (action === 'jump-sem-start') {
+    appState.selectedDate = SEMESTER_START_ISO;
+    appState.selectedDay = resolveWeekdayForIso(SEMESTER_START_ISO);
+    renderApp();
     return;
   }
 
@@ -2065,7 +2116,14 @@ document.addEventListener('click', (event) => {
 
   if (action === 'mark-att') {
     const { iso, course, slots, hours, status } = target.dataset;
-    if (iso && SAFE_ISO_RE.test(iso) && course && SAFE_CODE_RE.test(course) && slots && status) {
+    if (
+      iso &&
+      isAttendanceDateAllowed(iso) &&
+      course &&
+      SAFE_CODE_RE.test(course) &&
+      slots &&
+      status
+    ) {
       attendanceStore.toggleMark(iso, course, slots, status, Number(hours) || 1);
     }
     return;
@@ -2073,7 +2131,7 @@ document.addEventListener('click', (event) => {
 
   if (action === 'mark-all-present') {
     const { iso, day } = target.dataset;
-    if (iso && SAFE_ISO_RE.test(iso) && WEEKDAYS.includes(day)) {
+    if (iso && isAttendanceDateAllowed(iso) && WEEKDAYS.includes(day)) {
       const { classes } = buildDayTimeline(appState.schedule, day, store.getState().labBatch);
       const entries = [];
       for (const block of classes) {
