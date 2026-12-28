@@ -734,7 +734,7 @@ input:focus-visible {
 }
 
 [data-theme="dark"] .week-cell-empty--today {
-  background: rgba(255, 159, 10, 0.05);
+  background: rgba(255, 255, 255, 0.035);
 }
 
 .week-cell-btn {
@@ -779,7 +779,7 @@ input:focus-visible {
 }
 
 [data-theme="dark"] .week-cell-btn--today {
-  background: rgba(255, 159, 10, 0.07);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .week-cell-btn--now {
@@ -1665,6 +1665,65 @@ input:focus-visible {
   border-radius: var(--radius-pill);
   background: var(--bg-surface-subtle);
   color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   Swiss Monochrome Noir Dark Theme — Inverted Editorial Controls & Grid
+   ========================================================================== */
+
+[data-theme="dark"] .day-pill[aria-selected="true"],
+[data-theme="dark"] .segmented-btn[aria-pressed="true"] {
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  border-color: var(--text-primary);
+}
+
+[data-theme="dark"] .day-pill[aria-selected="true"] .day-pill-dot {
+  background: var(--text-inverse);
+}
+
+[data-theme="dark"] .status-jump-btn {
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  border-color: var(--text-primary);
+}
+
+[data-theme="dark"] .week-day-head--today {
+  background: var(--text-primary);
+  color: var(--text-inverse);
+}
+
+[data-theme="dark"] .week-grid-card,
+[data-theme="dark"] .cal-grid-card,
+[data-theme="dark"] .class-card,
+[data-theme="dark"] .course-card,
+[data-theme="dark"] .cal-kpi-card,
+[data-theme="dark"] .cal-event-card {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="dark"] .class-card--active {
+  border-color: rgba(255, 255, 255, 0.44);
+}
+
+[data-theme="dark"] .cal-day-btn--cia {
+  border-color: rgba(248, 113, 113, 0.36);
+}
+
+[data-theme="dark"] .cal-day-btn--sat {
+  border-color: rgba(250, 204, 21, 0.34);
+}
+
+[data-theme="dark"] .cal-filter-chip[aria-pressed="true"],
+[data-theme="dark"] .time-preset-btn--active {
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--text-inverse);
+}
+
+[data-theme="dark"] .time-preset-btn--active .time-preset-sub {
+  color: var(--text-inverse);
+  opacity: 0.72;
 }
 
 /* ==========================================================================

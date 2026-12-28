@@ -12,7 +12,7 @@
     document.documentElement.setAttribute('data-theme', resolved);
     var meta = document.getElementById('meta-theme-color');
     if (meta) {
-      meta.setAttribute('content', resolved === 'dark' ? '#26150B' : '#FFF0E3');
+      meta.setAttribute('content', resolved === 'dark' ? '#101012' : '#FFF0E3');
     }
   } catch (e) {
     // Fallback gracefully to light theme if storage is unavailable

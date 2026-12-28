@@ -33,25 +33,25 @@ const ATMOSPHERE_STOPS = {
     key: 'morning',
     label: 'Morning',
     light: { start: '#FFF0E3', end: '#FFE0C6' },
-    dark: { start: '#26150B', end: '#110A06' }
+    dark: { start: '#1A1A1E', end: '#09090B' }
   },
   midday: {
     key: 'midday',
     label: 'Midday',
     light: { start: '#EAF4FF', end: '#D6EAFF' },
-    dark: { start: '#0B1B2B', end: '#070E17' }
+    dark: { start: '#1E1E24', end: '#0B0B0E' }
   },
   afternoon: {
     key: 'afternoon',
     label: 'Afternoon',
     light: { start: '#FFF5DA', end: '#FBE4AE' },
-    dark: { start: '#261C0A', end: '#120E06' }
+    dark: { start: '#17171A', end: '#08080A' }
   },
   evening: {
     key: 'evening',
     label: 'Evening',
     light: { start: '#ECEAF6', end: '#DDD9EE' },
-    dark: { start: '#141224', end: '#09080F' }
+    dark: { start: '#101012', end: '#050506' }
   }
 };
 
