@@ -6,6 +6,7 @@
 
 const STORAGE_KEY = 'timetable.sectionE.v1';
 const LEGACY_STORAGE_KEY = 'timetable.sectionA.v1';
+const VALID_THEMES = ['auto', 'light', 'dark', 'glass'];
 const VALID_LAB_BATCHES = ['both', 'mon-fpga', 'mon-mw'];
 const MAX_VENUE_LENGTH = 48;
 const SAFE_COURSE_CODE_RE = /^[A-Z0-9]{2,16}$/;
@@ -13,7 +14,7 @@ const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const DEFAULT_PREFS = Object.freeze({
-  theme: 'auto',          // 'auto' | 'light' | 'dark'
+  theme: 'auto',          // 'auto' | 'light' | 'dark' | 'glass'
   labBatch: 'both',       // 'both' | 'mon-fpga' | 'mon-mw'
   customVenues: {},       // { [courseCode]: string }
   previewMinutes: null    // null (live) | 0..1439
@@ -47,7 +48,7 @@ function safeRead() {
       if (legacyRaw) {
         const legacyParsed = JSON.parse(legacyRaw);
         const migratedTheme =
-          legacyParsed && ['auto', 'light', 'dark'].includes(legacyParsed.theme)
+          legacyParsed && VALID_THEMES.includes(legacyParsed.theme)
             ? legacyParsed.theme
             : 'auto';
         return { ...DEFAULT_PREFS, theme: migratedTheme, customVenues: {} };
@@ -59,7 +60,7 @@ function safeRead() {
       return { ...DEFAULT_PREFS, customVenues: {} };
     }
     return {
-      theme: ['auto', 'light', 'dark'].includes(parsed.theme) ? parsed.theme : 'auto',
+      theme: VALID_THEMES.includes(parsed.theme) ? parsed.theme : 'auto',
       labBatch: VALID_LAB_BATCHES.includes(parsed.labBatch) ? parsed.labBatch : 'both',
       customVenues: sanitizeCustomVenues(parsed.customVenues),
       previewMinutes:
@@ -102,7 +103,7 @@ export function createStore() {
     },
 
     setTheme(theme) {
-      if (!['auto', 'light', 'dark'].includes(theme)) return;
+      if (!VALID_THEMES.includes(theme)) return;
       if (state.theme === theme) return;
       state = { ...state, theme };
       safeWrite(state);

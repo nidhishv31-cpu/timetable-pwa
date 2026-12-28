@@ -217,3 +217,108 @@
   --cal-event: #FACC15;
   --cal-event-soft: rgba(250, 204, 21, 0.14);
 }
+
+/* Progressive gradient color-space interpolation (Modern Web Guidance) */
+:root {
+  --in-oklab: ;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
+/* ==========================================================================
+   Smoked Slate Glass Theme (Adapted from Aesthetic Frosted Schedule Pin)
+   Flowing cool steel-grey & deep ocean-slate silk backdrop paired with
+   translucent frosted glass capsules, crisp 1px specular white rims,
+   and nested milky translucent controls. All text pairs meet WCAG AA.
+   ========================================================================== */
+[data-theme="glass"] {
+  color-scheme: dark;
+
+  /* Smoked Slate Glass Surfaces */
+  --bg-canvas: #2E3F50;
+  --bg-surface: rgba(255, 255, 255, 0.13);
+  --bg-surface-subtle: rgba(255, 255, 255, 0.11);
+  --bg-surface-elevated: rgba(255, 255, 255, 0.19);
+  --bg-sheet: rgba(26, 40, 54, 0.84);
+  --bg-tabbar: rgba(26, 40, 54, 0.62);
+  --bg-scrim: rgba(10, 18, 28, 0.56);
+
+  /* Glass Material Tokens */
+  --glass-surface-grad: linear-gradient(
+    148deg var(--in-oklab),
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(30, 46, 62, 0.34) 100%
+  );
+  --glass-rim: rgba(255, 255, 255, 0.44);
+  --glass-rim-soft: rgba(255, 255, 255, 0.28);
+  --glass-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  --glass-blur: blur(18px) saturate(135%);
+
+  /* Cool Crisp White Typography (WCAG AA >= 4.7:1 across entire smoked silk backdrop) */
+  --text-primary: #FFFFFF;
+  --text-secondary: #EDF4FA;
+  --text-tertiary: #D8E4EF;
+  --text-inverse: #162432;
+
+  /* Precision 1px Frosted Specular Rims */
+  --border-hairline: rgba(255, 255, 255, 0.26);
+  --border-strong: rgba(255, 255, 255, 0.44);
+  --border-active: rgba(255, 255, 255, 0.74);
+
+  /* Crisp Ice-White Accent & Luminous Semantic Signals */
+  --accent: #FFFFFF;
+  --accent-soft: rgba(255, 255, 255, 0.18);
+  --accent-border: rgba(255, 255, 255, 0.48);
+  --status-live: #6EE7B7;
+  --status-live-soft: rgba(110, 231, 183, 0.20);
+  --status-warn: #FDE68A;
+  --status-warn-soft: rgba(253, 230, 138, 0.20);
+
+  /* Soft Diffused Deep-Slate Depth Shadows */
+  --shadow-xs: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 14px rgba(10, 20, 32, 0.22);
+  --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 26px rgba(10, 20, 32, 0.26);
+  --shadow-md: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 12px 34px rgba(8, 16, 26, 0.34);
+  --shadow-sheet: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 -10px 40px rgba(8, 16, 26, 0.50);
+
+  /* Progress Track */
+  --track-bg: rgba(255, 255, 255, 0.24);
+  --track-fill: #FFFFFF;
+
+  /* Smoked Slate Time-of-Day Luminance Stops */
+  --tod-morning-start: #3E5062;
+  --tod-morning-end: #273747;
+  --tod-midday-start: #435668;
+  --tod-midday-end: #2B3D4E;
+  --tod-afternoon-start: #37495B;
+  --tod-afternoon-end: #223242;
+  --tod-evening-start: #2E3F50;
+  --tod-evening-end: #1B2A38;
+
+  --hero-card-bg: rgba(30, 46, 62, 0.28);
+  --hero-card-border: rgba(255, 255, 255, 0.44);
+
+  /* Luminous Ice & Frost Tinted Subject Rails (Glass Mode — WCAG AA) */
+  --course-CSE313: #F0F6FC;
+  --course-ECE206R02: #BAE6FD;
+  --course-ECE304R01: #FECACA;
+  --course-ECE305R01: #FDE68A;
+  --course-ECE316R01: #DDD6FE;
+  --course-ECE317: #A7F3D0;
+  --course-INT309: #99F6E4;
+
+  /* Academic Calendar Category Tokens (Glass Mode — WCAG AA) */
+  --cal-cia: #FECACA;
+  --cal-cia-soft: rgba(248, 113, 113, 0.24);
+  --cal-holiday: #A7F3D0;
+  --cal-holiday-soft: rgba(74, 222, 128, 0.22);
+  --cal-fest: #DDD6FE;
+  --cal-fest-soft: rgba(196, 181, 253, 0.24);
+  --cal-exam: #BAE6FD;
+  --cal-exam-soft: rgba(147, 197, 253, 0.24);
+  --cal-event: #FDE68A;
+  --cal-event-soft: rgba(250, 204, 21, 0.22);
+}

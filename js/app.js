@@ -97,6 +97,7 @@ function escapeHtml(str) {
 
 function getResolvedTheme() {
   const pref = store.getState().theme;
+  if (pref === 'glass') return 'glass';
   if (pref === 'dark') return 'dark';
   if (pref === 'light') return 'light';
   return mediaDark.matches ? 'dark' : 'light';
@@ -1452,7 +1453,7 @@ function renderSheet() {
         <div class="sheet-label">
           <span>Appearance</span>
           <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${escapeHtml(
-            resolvedTheme === 'dark' ? 'Dark' : 'Light'
+            resolvedTheme === 'glass' ? 'Glass' : resolvedTheme === 'dark' ? 'Dark' : 'Light'
           )}</span>
         </div>
         <div class="segmented" role="group" aria-label="Theme mode">
@@ -1465,6 +1466,9 @@ function renderSheet() {
           <button type="button" class="segmented-btn" data-action="set-theme" data-value="dark" aria-pressed="${
             prefs.theme === 'dark'
           }">Dark</button>
+          <button type="button" class="segmented-btn" data-action="set-theme" data-value="glass" aria-pressed="${
+            prefs.theme === 'glass'
+          }">Glass</button>
         </div>
       </div>
 
