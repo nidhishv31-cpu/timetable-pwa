@@ -7,14 +7,13 @@
    ========================================================================== */
 
 import { createStore } from './store.js';
-import { buildSemesterIcs } from './ics-export.js';
 import {
   SASTRA_POLICY,
   SEMESTER_START_ISO,
+  buildDayAttendanceMap,
   computeCourseAttendance,
   computeOverallAttendance,
   createAttendanceStore,
-  getDayAttendanceStatus,
   getNextCiaCountdown,
   getUnmarkedWorkingDays,
   getWeekdayIsoInWeek,
@@ -1101,6 +1100,7 @@ function renderCalendarView(calendar, clock) {
     .join('');
 
   const attState = attendanceStore.getState();
+  const dayAttMap = buildDayAttendanceMap(attState);
 
   const dayCellsHtml = monthCells
     .map((cell) => {
@@ -1109,7 +1109,7 @@ function renderCalendarView(calendar, clock) {
       }
       const e = cell.entry;
       const isToday = cell.iso === clock.isoDate;
-      const attDotStatus = e && typeof e.wd === 'number' ? getDayAttendanceStatus(cell.iso, attState) : null;
+      const attDotStatus = e && typeof e.wd === 'number' ? dayAttMap.get(cell.iso) || null : null;
       let cls = 'cal-day-btn';
       let tag = '';
       let hasDot = false;
@@ -2592,17 +2592,23 @@ document.addEventListener('click', (event) => {
 
   if (action === 'export-ics') {
     if (!appState.calendar) return;
-    const ics = buildSemesterIcs(appState.calendar, 'even');
-    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'sastra-even-sem-2027.ics';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast('Exported sastra-even-sem-2027.ics');
+    import('./ics-export.js')
+      .then(({ buildSemesterIcs }) => {
+        const ics = buildSemesterIcs(appState.calendar, 'even');
+        const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'sastra-even-sem-2027.ics';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('Exported sastra-even-sem-2027.ics');
+      })
+      .catch(() => {
+        showToast('Could not export calendar');
+      });
     return;
   }
 

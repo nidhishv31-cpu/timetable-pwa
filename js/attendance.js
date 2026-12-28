@@ -442,11 +442,28 @@ export function getSastraBand(pct) {
   return SASTRA_POLICY.bands[SASTRA_POLICY.bands.length - 1];
 }
 
+const semesterTotalsCache = new WeakMap();
+
 /**
  * Computes exact scheduled semester hours per course from calendar.json (Even Sem 2027),
  * accounting for all 75 regular instructional days including Working Saturdays and their day orders.
+ * Memoized by (schedule, calendar, labBatch) for fast 120Hz renders.
  */
 export function computeSemesterCourseTotals(schedule, calendar, labBatch = 'both') {
+  let byCalendar = semesterTotalsCache.get(schedule);
+  if (!byCalendar) {
+    byCalendar = new WeakMap();
+    semesterTotalsCache.set(schedule, byCalendar);
+  }
+  const calKey = calendar || schedule;
+  let byBatch = byCalendar.get(calKey);
+  if (!byBatch) {
+    byBatch = new Map();
+    byCalendar.set(calKey, byBatch);
+  }
+  const cached = byBatch.get(labBatch);
+  if (cached) return cached;
+
   const totals = {};
   for (const code of Object.keys(schedule.courses)) {
     totals[code] = 0;
@@ -503,6 +520,7 @@ export function computeSemesterCourseTotals(schedule, calendar, labBatch = 'both
   for (const code of Object.keys(totals)) {
     totals[code] = Math.round(totals[code]);
   }
+  byBatch.set(labBatch, totals);
   return totals;
 }
 
@@ -717,6 +735,34 @@ export function getUnmarkedWorkingDays(calendar, attendanceState, todayIso) {
   }
   unmarked.sort();
   return unmarked;
+}
+
+/**
+ * Builds an ISO-date -> status Map in a single pass over attendance records.
+ */
+export function buildDayAttendanceMap(attendanceState) {
+  const counts = new Map();
+  const records = (attendanceState && attendanceState.records) || {};
+  for (const [key, rec] of Object.entries(records)) {
+    const iso = key.slice(0, 10);
+    if (!isAttendanceDateAllowed(iso)) continue;
+    let c = counts.get(iso);
+    if (!c) {
+      c = { present: 0, absent: 0, cancelled: 0 };
+      counts.set(iso, c);
+    }
+    if (rec.status === 'present') c.present += 1;
+    else if (rec.status === 'absent') c.absent += 1;
+    else if (rec.status === 'cancelled') c.cancelled += 1;
+  }
+  const map = new Map();
+  for (const [iso, c] of counts.entries()) {
+    if (c.present > 0 && c.absent > 0) map.set(iso, 'mixed');
+    else if (c.present > 0) map.set(iso, 'present');
+    else if (c.absent > 0) map.set(iso, 'absent');
+    else if (c.cancelled > 0) map.set(iso, 'cancelled');
+  }
+  return map;
 }
 
 /**

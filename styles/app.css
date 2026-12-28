@@ -2917,6 +2917,100 @@ html[data-theme="glass"][data-glass-tint="mist"] {
   color: #162432;
 }
 
+/* iPhone 16 Pro Max (440x956 @ 3x ProMotion 120Hz) & Safe-Area Optimizations */
+:root {
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* Prevent iOS Safari auto-zoom on form focus inside bottom sheets */
+input[type="text"],
+input[type="number"],
+textarea,
+select {
+  font-size: max(16px, 1rem);
+}
+
+/* Keep sheet scrolling contained so underlying page never rubber-bands */
+.sheet-dialog {
+  overscroll-behavior-y: contain;
+}
+
+/* Landscape Dynamic Island safe-area clearance */
+@supports (padding: max(0px)) {
+  .atmo-header {
+    padding-left: max(var(--space-4), var(--safe-left));
+    padding-right: max(var(--space-4), var(--safe-right));
+  }
+
+  .view-container {
+    padding-left: max(var(--space-4), var(--safe-left));
+    padding-right: max(var(--space-4), var(--safe-right));
+  }
+
+  .tab-bar {
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+  }
+}
+
+/* Offscreen painting optimization for silky 120Hz ProMotion scrolling */
+.course-card,
+.cal-event-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
+/* GPU-composited Glass backdrop tuned for 120fps iOS WebKit scrolling */
+[data-theme="glass"] body::before {
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+[data-theme="glass"] .status-card,
+[data-theme="glass"] .class-card,
+[data-theme="glass"] .course-card,
+[data-theme="glass"] .att-summary-card,
+[data-theme="glass"] .cal-grid-card,
+[data-theme="glass"] .cal-kpi-card,
+[data-theme="glass"] .cal-event-card,
+[data-theme="glass"] .week-grid-card {
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* 6.9" iPhone 16 Pro Max viewport tuning (>= 430px wide) */
+@media (min-width: 430px) {
+  :root {
+    --app-max-width: 500px;
+    --tabbar-height: 62px;
+  }
+
+  .view-container {
+    padding-top: 18px;
+    padding-bottom: 22px;
+  }
+
+  .cal-day-btn {
+    min-height: 54px;
+    padding: 5px 2px;
+  }
+
+  .week-cell-btn {
+    min-height: 50px;
+  }
+
+  .att-mark-btn {
+    min-height: 36px;
+    padding: 0 12px;
+  }
+
+  .course-card,
+  .class-card {
+    padding: 18px 18px 18px 22px;
+  }
+}
+
 /* ==========================================================================
    Reduced Motion Respect
    ========================================================================== */

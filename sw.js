@@ -5,7 +5,7 @@
    - Stale-While-Revalidate for schedule.json (instant offline + fresh updates)
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v14';
+const CACHE_VERSION = 'timetable-pwa-v15';
 
 const PRECACHE_ASSETS = [
   './',
