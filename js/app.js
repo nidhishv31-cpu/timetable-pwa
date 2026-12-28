@@ -27,7 +27,6 @@ import {
   getClockNow,
   getDayLabel,
   getDefaultMonthForSemester,
-  getDefaultSemesterKey,
   getMonthLabel,
   getMonthShortLabel,
   getNextCalendarMilestone,
@@ -48,7 +47,6 @@ const appState = {
   calendar: null,
   activeTab: 'today',         // 'today' | 'week' | 'calendar' | 'courses'
   selectedDay: null,          // 'mon'..'fri'
-  calendarSem: null,          // 'odd' | 'even'
   calendarMonth: null,        // 'YYYY-MM'
   calendarFilter: 'all',      // 'all' | 'cia' | 'holiday' | 'event' | 'sat'
   sheet: null,                // null | { type: 'settings' } | { type: 'venue', code } | { type: 'detail', cell } | { type: 'cal-day', iso }
@@ -392,9 +390,8 @@ function renderHeader(schedule, clock, atmo) {
   if (appState.activeTab === 'courses') {
     subtitleText = `Section ${escapeHtml(schedule.meta.section)} · ${Object.keys(schedule.courses).length} courses`;
   } else if (appState.activeTab === 'calendar' && appState.calendar) {
-    subtitleText = `${escapeHtml(appState.calendar.meta.programme)} · ${escapeHtml(
-      appState.calendar.meta.academicYear
-    )}`;
+    const semLabel = appState.calendar.semesters.even?.label || 'Even Sem 2027';
+    subtitleText = `${escapeHtml(semLabel)} · ${escapeHtml(appState.calendar.meta.programme)}`;
   }
 
   headerEl.innerHTML = `
@@ -800,9 +797,8 @@ function renderCalendarView(calendar, clock) {
     return;
   }
 
-  const semKey = appState.calendarSem || getDefaultSemesterKey(calendar, clock.isoDate);
-  appState.calendarSem = semKey;
-  const sem = calendar.semesters[semKey] || calendar.semesters.even;
+  const semKey = 'even';
+  const sem = calendar.semesters.even;
 
   if (!appState.calendarMonth || !sem.months.includes(appState.calendarMonth)) {
     appState.calendarMonth = getDefaultMonthForSemester(calendar, semKey, clock.isoDate);
@@ -951,21 +947,9 @@ function renderCalendarView(calendar, clock) {
     })
     .join('');
 
-  const holidaysSub =
-    stats.festCount > 0
-      ? `${stats.holidayCount} holidays · ${stats.festCount} fests`
-      : `${stats.holidayCount} holidays · ${stats.satClasses} Sat`;
+  const holidaysSub = `${stats.holidayCount} holidays · ${stats.festCount} fests`;
 
   viewEl.innerHTML = `
-    <div class="segmented cal-sem-switch" role="group" aria-label="Select semester">
-      <button type="button" class="segmented-btn" data-action="select-cal-sem" data-sem="odd" aria-pressed="${
-        semKey === 'odd'
-      }">Odd Sem 2026</button>
-      <button type="button" class="segmented-btn" data-action="select-cal-sem" data-sem="even" aria-pressed="${
-        semKey === 'even'
-      }">Even Sem 2027</button>
-    </div>
-
     <div class="cal-kpi-grid" aria-label="Semester summary">
       <div class="cal-kpi-card">
         <span class="cal-kpi-value mono">${stats.totalWorkingDays}</span>
@@ -1547,17 +1531,6 @@ document.addEventListener('click', (event) => {
       closeSheet();
       renderApp();
       window.scrollTo({ top: 0, behavior: 'instant' });
-    }
-    return;
-  }
-
-  if (action === 'select-cal-sem') {
-    const sem = target.dataset.sem;
-    if ((sem === 'odd' || sem === 'even') && appState.calendarSem !== sem) {
-      appState.calendarSem = sem;
-      const clock = getClockNow(appState.schedule.meta.timezone, store.getState().previewMinutes);
-      appState.calendarMonth = getDefaultMonthForSemester(appState.calendar, sem, clock.isoDate);
-      renderApp();
     }
     return;
   }

@@ -1312,12 +1312,8 @@ input:focus-visible {
 }
 
 /* ==========================================================================
-   Academic Calendar Tab (B.Tech II–IV Year · 2026–2027)
+   Academic Calendar Tab (B.Tech II–IV Year · Even Sem 2027)
    ========================================================================== */
-
-.cal-sem-switch {
-  margin-bottom: var(--space-3);
-}
 
 .cal-kpi-grid {
   display: grid;
