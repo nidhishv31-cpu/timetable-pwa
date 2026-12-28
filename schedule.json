@@ -13,7 +13,7 @@
     "CSE313": {
       "code": "CSE313",
       "title": "Cryptography & Network Security",
-      "shortTitle": "Crypto & Sec",
+      "shortTitle": "Crypto",
       "faculty": "Amirtharajan, R",
       "venue": "ROTATION, VIDYUT VIHAR",
       "type": "lecture",
@@ -49,7 +49,7 @@
     "ECE316R01": {
       "code": "ECE316R01",
       "title": "Digital VLSI Design",
-      "shortTitle": "Digital VLSI",
+      "shortTitle": "VLSI",
       "faculty": "Jeyanthi J E",
       "venue": "VV214, VIDYUT VIHAR",
       "type": "lecture",
@@ -67,7 +67,7 @@
     "INT309": {
       "code": "INT309",
       "title": "Domain-Centric Security",
-      "shortTitle": "Domain Sec",
+      "shortTitle": "Dom. Sec",
       "faculty": "Elamaran, V",
       "venue": "ROTATION, VIDYUT VIHAR",
       "type": "lecture",

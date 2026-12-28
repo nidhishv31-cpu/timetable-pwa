@@ -574,7 +574,7 @@ function renderWeekView(schedule, clock) {
       const primaryCode = cell.courses[0];
       const primaryCourse = schedule.courses[primaryCode];
       const codeLabel = cell.isSplitLab ? 'LAB ×2' : primaryCode;
-      const subLabel = cell.isSplitLab ? 'FPGA / MW' : primaryCourse.shortTitle;
+      const subLabel = cell.isSplitLab ? 'FPGA/MW' : primaryCourse.shortTitle;
 
       const btnClasses = [
         'week-cell-btn',
