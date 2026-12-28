@@ -5,13 +5,14 @@
    - Stale-While-Revalidate for schedule.json (instant offline + fresh updates)
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v7';
+const CACHE_VERSION = 'timetable-pwa-v8';
 
 const PRECACHE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './schedule.json',
+  './calendar.json',
   './styles/tokens.css',
   './styles/app.css',
   './js/theme-init.js',
@@ -29,7 +30,10 @@ const PRECACHE_ASSETS = [
 const ALLOWED_PATHNAMES = new Set(
   PRECACHE_ASSETS.map((asset) => new URL(asset, self.registration.scope).pathname)
 );
-const SCHEDULE_PATHNAME = new URL('./schedule.json', self.registration.scope).pathname;
+const SWR_DATA_PATHNAMES = new Map([
+  [new URL('./schedule.json', self.registration.scope).pathname, './schedule.json'],
+  [new URL('./calendar.json', self.registration.scope).pathname, './calendar.json']
+]);
 
 function isValidCacheableResponse(response) {
   return Boolean(response && response.status === 200 && response.type === 'basic');
@@ -89,15 +93,16 @@ self.addEventListener('fetch', (event) => {
   // Strictly ignore non-allowlisted paths so arbitrary URLs cannot bloat cache
   if (!ALLOWED_PATHNAMES.has(url.pathname)) return;
 
-  // Stale-While-Revalidate for schedule.json (instant offline startup + fresh semester updates)
-  if (url.pathname === SCHEDULE_PATHNAME) {
+  // Stale-While-Revalidate for schedule.json & calendar.json
+  const swrAsset = SWR_DATA_PATHNAMES.get(url.pathname);
+  if (swrAsset) {
     event.respondWith(
       caches.open(CACHE_VERSION).then((cache) =>
-        cache.match('./schedule.json').then((cached) => {
+        cache.match(swrAsset).then((cached) => {
           const networkPromise = fetch(request)
             .then((response) => {
               if (isValidCacheableResponse(response)) {
-                cache.put('./schedule.json', response.clone());
+                cache.put(swrAsset, response.clone());
               }
               return response;
             })

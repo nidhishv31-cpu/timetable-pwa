@@ -10,14 +10,30 @@ import { createStore } from './store.js';
 import {
   WEEKDAYS,
   buildDayTimeline,
+  buildMonthGrid,
+  buildSemesterHighlights,
   computeAtmosphere,
   computeLiveStatus,
   computeWeeklyHours,
   formatDurationCompact,
-  formatMinutesToHHMM,
+  formatIsoDateFull,
+  formatIsoDateRange,
+  formatIsoDateShort,
+  formatMinutesTo12H,
+  formatTime12H,
+  formatTimeParts12H,
+  formatTimeRange12H,
+  getCalendarDay,
   getClockNow,
   getDayLabel,
+  getDefaultMonthForSemester,
+  getDefaultSemesterKey,
+  getMonthLabel,
+  getMonthShortLabel,
+  getNextCalendarMilestone,
+  getSemesterStats,
   resolveSlotCourses,
+  validateCalendar,
   validateSchedule
 } from './time-engine.js';
 import { icon } from './icons.js';
@@ -25,12 +41,17 @@ import { icon } from './icons.js';
 const store = createStore();
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
+const SAFE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const appState = {
   schedule: null,
-  activeTab: 'today',         // 'today' | 'week' | 'courses'
+  calendar: null,
+  activeTab: 'today',         // 'today' | 'week' | 'calendar' | 'courses'
   selectedDay: null,          // 'mon'..'fri'
-  sheet: null,                // null | { type: 'settings' } | { type: 'venue', code } | { type: 'detail', cell }
+  calendarSem: null,          // 'odd' | 'even'
+  calendarMonth: null,        // 'YYYY-MM'
+  calendarFilter: 'all',      // 'all' | 'cia' | 'holiday' | 'event' | 'sat'
+  sheet: null,                // null | { type: 'settings' } | { type: 'venue', code } | { type: 'detail', cell } | { type: 'cal-day', iso }
   swStatus: 'Checking offline cache…',
   lastRenderedTab: null,
   lastLiveMinuteKey: null,
@@ -150,13 +171,103 @@ function renderVenuePillHtml(course) {
   `;
 }
 
+function renderTodayCalendarStrip(clock, status) {
+  if (!appState.calendar) return '';
+  const chips = [];
+  const calDay = status.calendarDay;
+
+  if (calDay && typeof calDay.wd === 'number') {
+    const sem = appState.calendar.semesters[calDay.sem];
+    const total = sem ? sem.totalWorkingDays : 84;
+    chips.push(
+      `<span class="status-cal-chip mono">Working Day ${calDay.wd} / ${total}</span>`
+    );
+  }
+
+  if (calDay && calDay.follows) {
+    chips.push(
+      `<span class="status-cal-chip status-cal-chip--sat">Follows ${escapeHtml(
+        getDayLabel(calDay.follows)
+      )}</span>`
+    );
+  }
+
+  if (calDay && calDay.event) {
+    const cls = calDay.eventType === 'holiday' ? 'status-cal-chip--holiday' : 'status-cal-chip--event';
+    chips.push(`<span class="status-cal-chip ${cls}">${escapeHtml(calDay.event)}</span>`);
+  }
+
+  if (chips.length === 0) {
+    const next = getNextCalendarMilestone(appState.calendar, clock.isoDate);
+    if (next) {
+      const cls =
+        next.category === 'cia'
+          ? 'status-cal-chip--cia'
+          : next.category === 'holiday'
+            ? 'status-cal-chip--holiday'
+            : next.category === 'fest'
+              ? 'status-cal-chip--fest'
+              : next.category === 'exam'
+                ? 'status-cal-chip--exam'
+                : '';
+      chips.push(
+        `<span class="status-cal-chip ${cls}">Up next: ${escapeHtml(next.label)} · ${escapeHtml(
+          formatIsoDateShort(next.iso)
+        )}</span>`
+      );
+    }
+  }
+
+  if (chips.length === 0) return '';
+  return `<div class="status-cal-strip">${chips.join('')}</div>`;
+}
+
 function renderLiveStatusCard(schedule, clock, atmo) {
   const prefs = store.getState();
-  const status = computeLiveStatus(schedule, clock, prefs.labBatch);
+  const calDay = getCalendarDay(appState.calendar, clock.isoDate);
+  const status = computeLiveStatus(schedule, clock, prefs.labBatch, calDay);
 
   let bodyHtml = '';
 
-  if (status.mode === 'active') {
+  if (status.mode === 'calendar-off') {
+    const isFest = status.calendarKind === 'fest';
+    const nextTimeline = buildDayTimeline(schedule, status.nextDayKey, prefs.labBatch);
+    const firstNextStart = formatTime12H(nextTimeline.classes[0] ? nextTimeline.classes[0].start : '08:45');
+    const desc = isFest
+      ? `Campus fest day (${status.calendarLabel}). Regular classes resume ${status.nextDayLabel} at ${firstNextStart}.`
+      : `University holiday (${status.calendarLabel}). Next classes start ${status.nextDayLabel} at ${firstNextStart}.`;
+
+    bodyHtml = `
+      <div class="status-top">
+        <span class="status-state">${isFest ? 'Campus Fest' : 'Holiday'}</span>
+        <span class="status-code mono">${escapeHtml(atmo.periodLabel)}</span>
+      </div>
+      <h2 class="status-course-title">${escapeHtml(status.calendarLabel)}</h2>
+      <p class="status-done-desc">${escapeHtml(desc)}</p>
+      <button type="button" class="status-jump-btn" data-action="switch-tab" data-tab="calendar">
+        <span>Open Academic Calendar</span>
+        ${icon('arrowRight', 15)}
+      </button>
+    `;
+  } else if (status.mode === 'calendar-exam') {
+    const isCia = status.calendarKind === 'cia';
+    const desc = isCia
+      ? 'Continuous Internal Assessment scheduled today for B.Tech II–IV Year. Regular lectures are suspended.'
+      : 'University examination milestone scheduled today. Check the Academic Calendar for upcoming dates.';
+
+    bodyHtml = `
+      <div class="status-top">
+        <span class="status-state status-state--upcoming">${isCia ? 'Assessment Day' : 'Examination'}</span>
+        <span class="status-code mono">${escapeHtml(atmo.periodLabel)}</span>
+      </div>
+      <h2 class="status-course-title">${escapeHtml(status.calendarLabel)}</h2>
+      <p class="status-done-desc">${escapeHtml(desc)}</p>
+      <button type="button" class="status-jump-btn" data-action="switch-tab" data-tab="calendar">
+        <span>View Calendar</span>
+        ${icon('arrowRight', 15)}
+      </button>
+    `;
+  } else if (status.mode === 'active') {
     const block = status.currentBlock;
     const primaryCode = block.courses[0];
     const primaryCourse = schedule.courses[primaryCode];
@@ -175,8 +286,8 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       </div>
       <h2 class="status-course-title">${escapeHtml(title)}</h2>
       <div class="status-meta">
-        <span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(block.start)}–${escapeHtml(
-      block.end
+        <span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(
+      formatTimeRange12H(block.start, block.end)
     )}</span>
         <span class="status-meta-item">${icon('user', 14)} ${escapeHtml(facultyText)}</span>
         ${renderVenuePillHtml(primaryCourse)}
@@ -206,8 +317,8 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       </div>
       <h2 class="status-course-title">${escapeHtml(title)}</h2>
       <div class="status-meta">
-        <span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(block.start)}–${escapeHtml(
-      block.end
+        <span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(
+      formatTimeRange12H(block.start, block.end)
     )}</span>
         <span class="status-meta-item">${icon('user', 14)} ${escapeHtml(facultyText)}</span>
         ${renderVenuePillHtml(primaryCourse)}
@@ -216,7 +327,7 @@ function renderLiveStatusCard(schedule, clock, atmo) {
   } else {
     const isWeekend = status.mode === 'weekend';
     const nextTimeline = buildDayTimeline(schedule, status.nextDayKey, prefs.labBatch);
-    const firstNextStart = nextTimeline.classes[0] ? nextTimeline.classes[0].start : '08:45';
+    const firstNextStart = formatTime12H(nextTimeline.classes[0] ? nextTimeline.classes[0].start : '08:45');
     const desc = isWeekend
       ? `No scheduled classes on ${clock.dayLabel}. Next week starts ${status.nextDayLabel} at ${firstNextStart}.`
       : `All ${status.totalCount} classes finished for ${clock.dayLabel}. Next up ${status.nextDayLabel} at ${firstNextStart}.`;
@@ -240,11 +351,12 @@ function renderLiveStatusCard(schedule, clock, atmo) {
   return `
     <section class="status-card" aria-label="Current schedule status">
       ${bodyHtml}
+      ${renderTodayCalendarStrip(clock, status)}
       <div class="day-track-wrap">
         <div class="day-track-meta">
-          <span class="mono">${escapeHtml(schedule.meta.academicDay.start)}</span>
+          <span class="mono">${escapeHtml(formatTime12H(schedule.meta.academicDay.start))}</span>
           <span>${escapeHtml(atmo.periodLabel)} · ${Math.round(status.dayProgressPct)}% of day</span>
-          <span class="mono">${escapeHtml(schedule.meta.academicDay.end)}</span>
+          <span class="mono">${escapeHtml(formatTime12H(schedule.meta.academicDay.end))}</span>
         </div>
         <div class="day-track" aria-hidden="true">
           <div class="day-track-fill" style="width:${status.dayProgressPct.toFixed(1)}%"></div>
@@ -258,6 +370,7 @@ function renderHeader(schedule, clock, atmo) {
   const titles = {
     today: 'Today',
     week: 'Week',
+    calendar: 'Calendar',
     courses: 'Courses'
   };
 
@@ -273,12 +386,16 @@ function renderHeader(schedule, clock, atmo) {
     : '';
 
   const shortDay = clock.dayLabel.slice(0, 3);
-  const subtitleText =
-    appState.activeTab === 'courses'
-      ? `Section ${escapeHtml(schedule.meta.section)} · ${Object.keys(schedule.courses).length} courses`
-      : `${escapeHtml(shortDay)}, ${escapeHtml(clock.dateLabel)} · <span class="mono">${escapeHtml(
-          clock.timeLabel
-        )} IST</span>`;
+  let subtitleText = `${escapeHtml(shortDay)}, ${escapeHtml(clock.dateLabel)} · <span class="mono">${escapeHtml(
+    clock.timeLabel
+  )} IST</span>`;
+  if (appState.activeTab === 'courses') {
+    subtitleText = `Section ${escapeHtml(schedule.meta.section)} · ${Object.keys(schedule.courses).length} courses`;
+  } else if (appState.activeTab === 'calendar' && appState.calendar) {
+    subtitleText = `${escapeHtml(appState.calendar.meta.programme)} · ${escapeHtml(
+      appState.calendar.meta.academicYear
+    )}`;
+  }
 
   headerEl.innerHTML = `
     <div class="header-bar">
@@ -338,6 +455,8 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
     `;
   }
 
+  const timeRangeStr = formatTimeRange12H(block.start, block.end);
+
   if (block.isSplitLab) {
     const labRows = block.courses
       .map((code) => {
@@ -363,7 +482,7 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
         <div class="class-card-top">
           <span class="class-time-group mono">
             ${timePrefix}
-            <span>${escapeHtml(block.start)}–${escapeHtml(block.end)}</span>
+            <span>${escapeHtml(timeRangeStr)}</span>
             <span>·</span>
             <span>${escapeHtml(block.durationLabel)}</span>
           </span>
@@ -380,7 +499,7 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
       <div class="class-card-top">
         <span class="class-time-group mono">
           ${timePrefix}
-          <span>${escapeHtml(block.start)}–${escapeHtml(block.end)}</span>
+          <span>${escapeHtml(timeRangeStr)}</span>
           <span>·</span>
           <span>${escapeHtml(block.durationLabel)}</span>
         </span>
@@ -398,15 +517,22 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
 
 function renderTodayView(schedule, clock) {
   const prefs = store.getState();
-  const dayKey = appState.selectedDay || (clock.isWeekend ? 'mon' : clock.dayKey);
-  const isViewingToday = !clock.isWeekend && dayKey === clock.dayKey;
+  const calDay = getCalendarDay(appState.calendar, clock.isoDate);
+  const liveTodayKey =
+    calDay && calDay.follows && WEEKDAYS.includes(calDay.follows)
+      ? calDay.follows
+      : !clock.isWeekend
+        ? clock.dayKey
+        : null;
+  const dayKey = appState.selectedDay || liveTodayKey || 'mon';
+  const isViewingToday = Boolean(liveTodayKey && dayKey === liveTodayKey);
 
   const { items, classes } = buildDayTimeline(schedule, dayKey, prefs.labBatch);
 
   const pillsHtml = schedule.days
     .map((d) => {
       const selected = d.key === dayKey;
-      const isToday = !clock.isWeekend && d.key === clock.dayKey;
+      const isToday = Boolean(liveTodayKey && d.key === liveTodayKey);
       return `
         <button
           type="button"
@@ -430,7 +556,7 @@ function renderTodayView(schedule, clock) {
         return `
           <div class="timeline-divider ${isPast ? 'timeline-divider--past' : ''}">
             <span class="timeline-divider-text">
-              <span class="mono">${escapeHtml(item.start)}–${escapeHtml(item.end)}</span>
+              <span class="mono">${escapeHtml(formatTimeRange12H(item.start, item.end))}</span>
               <span>·</span>
               <span>${escapeHtml(item.label)}</span>
             </span>
@@ -526,9 +652,17 @@ function renderWeekView(schedule, clock) {
     dayCellMaps[day.key] = map;
   }
 
+  const calDayToday = getCalendarDay(appState.calendar, clock.isoDate);
+  const liveTodayKey =
+    calDayToday && calDayToday.follows && WEEKDAYS.includes(calDayToday.follows)
+      ? calDayToday.follows
+      : !clock.isWeekend
+        ? clock.dayKey
+        : null;
+
   let gridHtml = `<div class="week-corner mono" style="grid-row:1;grid-column:1">Time</div>`;
   schedule.days.forEach((d, colIdx) => {
-    const isToday = !clock.isWeekend && d.key === clock.dayKey;
+    const isToday = Boolean(liveTodayKey && d.key === liveTodayKey);
     gridHtml += `
       <div
         class="week-day-head ${isToday ? 'week-day-head--today' : ''} ${
@@ -544,16 +678,18 @@ function renderWeekView(schedule, clock) {
   let currentRow = 2;
   for (const slot of schedule.slots) {
     const row = currentRow;
+    const startParts = formatTimeParts12H(slot.start);
     gridHtml += `
       <div class="week-time-cell mono" style="grid-row:${row};grid-column:1">
-        <span>${escapeHtml(slot.start)}</span>
+        <span>${escapeHtml(startParts.time)}</span>
+        <span class="week-time-ampm">${escapeHtml(startParts.period)}</span>
       </div>
     `;
 
     schedule.days.forEach((d, colIdx) => {
       const col = colIdx + 2;
       const cell = dayCellMaps[d.key][slot.id];
-      const isToday = !clock.isWeekend && d.key === clock.dayKey;
+      const isToday = Boolean(liveTodayKey && d.key === liveTodayKey);
       const friCls = colIdx === 4 ? 'week-col-fri' : '';
 
       if (cell.kind === 'spanned') {
@@ -595,8 +731,8 @@ function renderWeekView(schedule, clock) {
           data-action="open-cell"
           data-day="${escapeHtml(d.key)}"
           data-slot="${slot.id}"
-          aria-label="${escapeHtml(d.label)} ${escapeHtml(cell.start)} to ${escapeHtml(
-        cell.end
+          aria-label="${escapeHtml(d.label)} ${escapeHtml(
+        formatTimeRange12H(cell.start, cell.end)
       )}: ${escapeHtml(cell.isSplitLab ? 'Split Lab' : primaryCourse.title)}"
         >
           <span class="week-cell-code mono">${escapeHtml(codeLabel)}</span>
@@ -611,7 +747,7 @@ function renderWeekView(schedule, clock) {
     if (brk) {
       gridHtml += `
         <div class="week-break-row" style="grid-row:${currentRow};grid-column:1 / -1">
-          <span class="mono">${escapeHtml(brk.start)}–${escapeHtml(brk.end)}</span>
+          <span class="mono">${escapeHtml(formatTimeRange12H(brk.start, brk.end))}</span>
           <span>·</span>
           <span>${escapeHtml(brk.label)}</span>
         </div>
@@ -622,12 +758,264 @@ function renderWeekView(schedule, clock) {
 
   viewEl.innerHTML = `
     <p class="week-note">Tap any class for faculty and venue details. Slots 1–8 (${escapeHtml(
-      schedule.meta.academicDay.start
-    )}–${escapeHtml(schedule.meta.academicDay.end)}).</p>
+      formatTimeRange12H(schedule.meta.academicDay.start, schedule.meta.academicDay.end)
+    )}).</p>
     <div class="week-grid-card">
       <div class="week-grid" role="grid" aria-label="Weekly timetable">
         ${gridHtml}
       </div>
+    </div>
+  `;
+}
+
+/* ==========================================================================
+   Academic Calendar Tab View (B.Tech II–IV Year · 2026–2027)
+   ========================================================================== */
+
+function getCalendarCategoryMeta(category) {
+  switch (category) {
+    case 'cia':
+      return { rail: 'var(--cal-cia)', label: 'CIA' };
+    case 'holiday':
+      return { rail: 'var(--cal-holiday)', label: 'Holiday' };
+    case 'fest':
+      return { rail: 'var(--cal-fest)', label: 'Fest' };
+    case 'exam':
+      return { rail: 'var(--cal-exam)', label: 'Exam' };
+    case 'sat':
+      return { rail: 'var(--cal-event)', label: 'Sat Class' };
+    default:
+      return { rail: 'var(--cal-event)', label: 'Deadline' };
+  }
+}
+
+function renderCalendarView(calendar, clock) {
+  if (!calendar) {
+    viewEl.innerHTML = `
+      <div class="class-card">
+        <h2 class="class-title">Academic calendar unavailable</h2>
+        <p class="status-done-desc">Reload the app while online to cache the 2026–27 academic calendar.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const semKey = appState.calendarSem || getDefaultSemesterKey(calendar, clock.isoDate);
+  appState.calendarSem = semKey;
+  const sem = calendar.semesters[semKey] || calendar.semesters.even;
+
+  if (!appState.calendarMonth || !sem.months.includes(appState.calendarMonth)) {
+    appState.calendarMonth = getDefaultMonthForSemester(calendar, semKey, clock.isoDate);
+  }
+  const activeMonth = appState.calendarMonth;
+  const stats = getSemesterStats(calendar, semKey);
+  const monthCells = buildMonthGrid(calendar, activeMonth);
+
+  const monthPillsHtml = sem.months
+    .map((ym) => {
+      const active = ym === activeMonth;
+      return `
+        <button
+          type="button"
+          class="cal-month-pill"
+          data-action="select-cal-month"
+          data-month="${escapeHtml(ym)}"
+          aria-pressed="${active}"
+        >
+          ${escapeHtml(getMonthShortLabel(ym))}
+        </button>
+      `;
+    })
+    .join('');
+
+  const dowHeaders = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    .map((d) => `<div class="cal-dow-cell">${d}</div>`)
+    .join('');
+
+  const dayCellsHtml = monthCells
+    .map((cell) => {
+      if (cell.kind === 'pad') {
+        return '<div class="cal-day-pad" aria-hidden="true"></div>';
+      }
+      const e = cell.entry;
+      const isToday = cell.iso === clock.isoDate;
+      let cls = 'cal-day-btn';
+      let tag = '';
+      let hasDot = false;
+
+      if (e) {
+        if (e.type === 'cia') {
+          cls += ' cal-day-btn--cia';
+          tag = e.label;
+        } else if (e.type === 'holiday') {
+          cls += ' cal-day-btn--holiday';
+          tag = 'Hol';
+        } else if (e.type === 'fest') {
+          cls += ' cal-day-btn--fest';
+          tag = e.label.slice(0, 5);
+        } else if (e.type === 'exam') {
+          cls += ' cal-day-btn--exam';
+          tag = 'Exam';
+        } else if (e.type === 'event') {
+          cls += ' cal-day-btn--sat';
+          tag = 'Due';
+        } else if (e.follows) {
+          cls += ' cal-day-btn--sat';
+          tag = `${e.wd}·${e.follows.slice(0, 1).toUpperCase()}${e.follows.slice(1, 3)}`;
+          if (e.event) hasDot = true;
+        } else if (typeof e.wd === 'number') {
+          cls += ' cal-day-btn--wd';
+          tag = `D${e.wd}`;
+          if (e.event) hasDot = true;
+        }
+      } else if (cell.isWeekend) {
+        cls += ' cal-day-btn--muted';
+      }
+
+      if (isToday) cls += ' cal-day-btn--today';
+
+      return `
+        <button
+          type="button"
+          class="${cls}"
+          data-action="open-cal-day"
+          data-iso="${escapeHtml(cell.iso)}"
+          aria-label="${escapeHtml(formatIsoDateFull(cell.iso))}${tag ? `, ${escapeHtml(tag)}` : ''}"
+        >
+          ${hasDot ? '<span class="cal-day-dot" aria-hidden="true"></span>' : ''}
+          <span class="cal-day-num mono">${cell.dayNum}</span>
+          ${tag ? `<span class="cal-day-tag mono">${escapeHtml(tag)}</span>` : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  const allHighlights = buildSemesterHighlights(calendar, semKey);
+  const filter = appState.calendarFilter || 'all';
+  const filteredHighlights = allHighlights.filter((item) => {
+    if (filter === 'all') return true;
+    if (filter === 'cia') return item.category === 'cia' || item.category === 'exam';
+    if (filter === 'holiday') return item.category === 'holiday';
+    if (filter === 'event') return item.category === 'fest' || item.category === 'event';
+    if (filter === 'sat') return item.category === 'sat';
+    return true;
+  });
+
+  const filters = [
+    { id: 'all', label: `All (${allHighlights.length})` },
+    { id: 'cia', label: 'CIA & Exams' },
+    { id: 'holiday', label: 'Holidays' },
+    { id: 'event', label: 'Fests & Events' },
+    { id: 'sat', label: `Sat Classes (${stats.satClasses})` }
+  ];
+
+  const filterChipsHtml = filters
+    .map(
+      (f) => `
+      <button
+        type="button"
+        class="cal-filter-chip"
+        data-action="select-cal-filter"
+        data-filter="${f.id}"
+        aria-pressed="${filter === f.id}"
+      >
+        ${escapeHtml(f.label)}
+      </button>
+    `
+    )
+    .join('');
+
+  const eventsHtml = filteredHighlights
+    .map((item) => {
+      const meta = getCalendarCategoryMeta(item.category);
+      const rangeStr = formatIsoDateRange(item.startIso, item.endIso);
+      const badgeStr = item.dayCount > 1 ? `${item.dayCount} days` : meta.label;
+      return `
+        <button
+          type="button"
+          class="cal-event-card"
+          style="--event-rail:${meta.rail}"
+          data-action="open-cal-day"
+          data-iso="${escapeHtml(item.startIso)}"
+        >
+          <div class="cal-event-main">
+            <span class="cal-event-title">${escapeHtml(item.title)}</span>
+            <span class="cal-event-sub">${escapeHtml(item.subtitle)}</span>
+          </div>
+          <div class="cal-event-date">
+            <span class="cal-event-range mono">${escapeHtml(rangeStr)}</span>
+            <span class="cal-event-badge">${escapeHtml(badgeStr)}</span>
+          </div>
+        </button>
+      `;
+    })
+    .join('');
+
+  const holidaysSub =
+    stats.festCount > 0
+      ? `${stats.holidayCount} holidays · ${stats.festCount} fests`
+      : `${stats.holidayCount} holidays · ${stats.satClasses} Sat`;
+
+  viewEl.innerHTML = `
+    <div class="segmented cal-sem-switch" role="group" aria-label="Select semester">
+      <button type="button" class="segmented-btn" data-action="select-cal-sem" data-sem="odd" aria-pressed="${
+        semKey === 'odd'
+      }">Odd Sem 2026</button>
+      <button type="button" class="segmented-btn" data-action="select-cal-sem" data-sem="even" aria-pressed="${
+        semKey === 'even'
+      }">Even Sem 2027</button>
+    </div>
+
+    <div class="cal-kpi-grid" aria-label="Semester summary">
+      <div class="cal-kpi-card">
+        <span class="cal-kpi-value mono">${stats.totalWorkingDays}</span>
+        <span class="cal-kpi-label">Working Days</span>
+        <span class="cal-kpi-sub">${stats.classDays} class + ${stats.ciaDays} CIA</span>
+      </div>
+      <div class="cal-kpi-card">
+        <span class="cal-kpi-value mono">${stats.ciaCount}</span>
+        <span class="cal-kpi-label">CIA Cycles</span>
+        <span class="cal-kpi-sub">${stats.satClasses} Sat classes</span>
+      </div>
+      <div class="cal-kpi-card">
+        <span class="cal-kpi-value mono">${stats.holidayCount + stats.festCount}</span>
+        <span class="cal-kpi-label">Off &amp; Fests</span>
+        <span class="cal-kpi-sub">${escapeHtml(holidaysSub)}</span>
+      </div>
+    </div>
+
+    <div class="cal-month-pills" role="group" aria-label="Select month">
+      ${monthPillsHtml}
+    </div>
+
+    <section class="cal-grid-card" aria-label="${escapeHtml(getMonthLabel(activeMonth))}">
+      <div class="cal-grid-header">
+        <h2 class="cal-grid-title">${escapeHtml(getMonthLabel(activeMonth))}</h2>
+        <span class="cal-grid-legend">Tap any date</span>
+      </div>
+      <div class="cal-dow-row">${dowHeaders}</div>
+      <div class="cal-days-grid">${dayCellsHtml}</div>
+      <div class="cal-legend-row" aria-label="Calendar legend">
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--border-strong)"></span>Day #</span>
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-cia)"></span>CIA</span>
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-holiday)"></span>Holiday</span>
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-fest)"></span>Fest</span>
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-event)"></span>Sat / Event</span>
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-exam)"></span>Exam</span>
+      </div>
+    </section>
+
+    <div class="timeline-head">
+      <h2 class="timeline-day-title">Key Dates</h2>
+      <span class="timeline-count mono">${filteredHighlights.length} items</span>
+    </div>
+
+    <div class="cal-filter-row" role="group" aria-label="Filter calendar events">
+      ${filterChipsHtml}
+    </div>
+
+    <div class="cal-events-list">
+      ${eventsHtml || '<p class="status-done-desc">No items in this category for this semester.</p>'}
     </div>
   `;
 }
@@ -681,6 +1069,7 @@ function renderTabBar(force = false) {
   const tabs = [
     { id: 'today', label: 'Today', iconName: 'today' },
     { id: 'week', label: 'Week', iconName: 'week' },
+    { id: 'calendar', label: 'Calendar', iconName: 'calendar' },
     { id: 'courses', label: 'Courses', iconName: 'courses' }
   ];
 
@@ -738,10 +1127,10 @@ function renderSheet() {
 
   if (appState.sheet.type === 'settings') {
     const presets = [
-      { min: 555, hhmm: '09:15', label: 'Morning' },
-      { min: 750, hhmm: '12:30', label: 'Midday' },
-      { min: 945, hhmm: '15:45', label: 'Afternoon' },
-      { min: 1140, hhmm: '19:00', label: 'Evening' }
+      { min: 555, time: '9:15 AM', label: 'Morning' },
+      { min: 750, time: '12:30 PM', label: 'Midday' },
+      { min: 945, time: '3:45 PM', label: 'Afternoon' },
+      { min: 1140, time: '7:00 PM', label: 'Evening' }
     ];
 
     const sliderValue = prefs.previewMinutes !== null ? prefs.previewMinutes : clock.minutes;
@@ -791,14 +1180,14 @@ function renderSheet() {
             prefs.labBatch === 'mon-mw'
           }">Mon: Microwave / Thu: FPGA</button>
         </div>
-        <p class="sheet-helper">Filters the split lab sessions on Monday and Thursday (13:00–15:00).</p>
+        <p class="sheet-helper">Filters the split lab sessions on Monday and Thursday (1:00–3:00 PM).</p>
       </div>
 
       <div class="sheet-section">
         <div class="sheet-label">
           <span>Preview Time of Day</span>
           <span class="mono" id="preview-readout" style="color:var(--accent)">${escapeHtml(
-            formatMinutesToHHMM(sliderValue)
+            formatMinutesTo12H(sliderValue)
           )} · ${escapeHtml(atmo.periodLabel)}</span>
         </div>
         <div class="time-slider-wrap">
@@ -825,7 +1214,7 @@ function renderSheet() {
                 data-action="set-preview-time"
                 data-minutes="${p.min}"
               >
-                <span class="mono">${p.hhmm}</span>
+                <span class="mono">${p.time}</span>
                 <span class="time-preset-sub">${p.label}</span>
               </button>
             `
@@ -847,7 +1236,7 @@ function renderSheet() {
 
       <div class="sheet-section">
         <div class="sheet-status-foot">
-          <span>Section ${escapeHtml(appState.schedule.meta.section)} · Asia/Kolkata</span>
+          <span>Section ${escapeHtml(appState.schedule.meta.section)} · 12h IST</span>
           <span>${escapeHtml(appState.swStatus)}</span>
         </div>
       </div>
@@ -946,12 +1335,113 @@ function renderSheet() {
           <div class="detail-row">
             <span class="detail-key">Schedule</span>
             <span class="detail-val mono">${escapeHtml(getDayLabel(dayKey))} · ${escapeHtml(
-      start
-    )}–${escapeHtml(end)}</span>
+      formatTimeRange12H(start, end)
+    )}</span>
           </div>
         </div>
       </div>
       ${blocksHtml}
+    `;
+    return;
+  }
+
+  if (appState.sheet.type === 'cal-day' && appState.calendar) {
+    const iso = appState.sheet.iso;
+    const entry = getCalendarDay(appState.calendar, iso);
+    const fullDate = formatIsoDateFull(iso);
+    const sem = entry && entry.sem ? appState.calendar.semesters[entry.sem] : null;
+    const rows = [];
+
+    if (sem) {
+      rows.push(`
+        <div class="detail-row">
+          <span class="detail-key">Semester</span>
+          <span class="detail-val">${escapeHtml(sem.label)}</span>
+        </div>
+      `);
+    }
+
+    let statusLabel = 'Non-working / Weekend';
+    if (entry) {
+      if (typeof entry.wd === 'number') {
+        statusLabel = `Working Day ${entry.wd} of ${sem ? sem.totalWorkingDays : 84}`;
+      } else if (entry.type === 'cia') {
+        statusLabel = `${entry.label} (Assessment)`;
+      } else if (entry.type === 'holiday') {
+        statusLabel = `Holiday · ${entry.label}`;
+      } else if (entry.type === 'fest') {
+        statusLabel = `Campus Fest · ${entry.label}`;
+      } else if (entry.type === 'exam') {
+        statusLabel = `Exam · ${entry.label}`;
+      } else if (entry.type === 'event') {
+        statusLabel = entry.label;
+      }
+    }
+
+    rows.push(`
+      <div class="detail-row">
+        <span class="detail-key">Status</span>
+        <span class="detail-val">${escapeHtml(statusLabel)}</span>
+      </div>
+    `);
+
+    if (entry && entry.follows) {
+      rows.push(`
+        <div class="detail-row">
+          <span class="detail-key">Timetable Order</span>
+          <span class="detail-val">Follows ${escapeHtml(getDayLabel(entry.follows))}</span>
+        </div>
+      `);
+    }
+
+    if (entry && entry.event) {
+      rows.push(`
+        <div class="detail-row">
+          <span class="detail-key">Note / Event</span>
+          <span class="detail-val">${escapeHtml(entry.event)}</span>
+        </div>
+      `);
+    }
+
+    const dow = new Date(`${iso}T00:00:00Z`).getUTCDay();
+    const jumpDayKey =
+      entry && entry.follows
+        ? entry.follows
+        : entry && typeof entry.wd === 'number' && dow >= 1 && dow <= 5
+          ? WEEKDAYS[dow - 1]
+          : null;
+
+    const jumpBtnHtml = jumpDayKey
+      ? `
+        <div class="btn-row">
+          <button type="button" class="btn-primary" data-action="jump-day-from-sheet" data-day="${escapeHtml(
+            jumpDayKey
+          )}">
+            <span>View ${escapeHtml(getDayLabel(jumpDayKey))} Classes</span>
+            ${icon('arrowRight', 15)}
+          </button>
+        </div>
+      `
+      : '';
+
+    sheetDialogEl.innerHTML = `
+      <div class="sheet-grab" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="sheet-title">${escapeHtml(formatIsoDateShort(iso))}</h2>
+        <button type="button" class="sheet-close" data-action="close-sheet" aria-label="Close date details">
+          ${icon('close', 18)}
+        </button>
+      </div>
+      <div class="sheet-section">
+        <div class="detail-rows">
+          <div class="detail-row">
+            <span class="detail-key">Date</span>
+            <span class="detail-val">${escapeHtml(fullDate)}</span>
+          </div>
+          ${rows.join('')}
+        </div>
+        ${jumpBtnHtml}
+      </div>
     `;
   }
 }
@@ -967,7 +1457,12 @@ function renderApp() {
   appState.lastLiveMinuteKey = `${clock.dayKey}:${clock.minutes}`;
 
   if (!appState.selectedDay) {
-    appState.selectedDay = clock.isWeekend ? 'mon' : clock.dayKey;
+    const calDay = getCalendarDay(appState.calendar, clock.isoDate);
+    if (calDay && calDay.follows && WEEKDAYS.includes(calDay.follows)) {
+      appState.selectedDay = calDay.follows;
+    } else {
+      appState.selectedDay = clock.isWeekend ? 'mon' : clock.dayKey;
+    }
   }
 
   const { atmo } = applyThemeAndAtmosphere(clock);
@@ -978,6 +1473,8 @@ function renderApp() {
     renderTodayView(appState.schedule, clock);
   } else if (appState.activeTab === 'week') {
     renderWeekView(appState.schedule, clock);
+  } else if (appState.activeTab === 'calendar') {
+    renderCalendarView(appState.calendar, clock);
   } else {
     renderCoursesView(appState.schedule);
   }
@@ -1038,6 +1535,55 @@ document.addEventListener('click', (event) => {
     if (WEEKDAYS.includes(day)) {
       appState.selectedDay = day;
       renderApp();
+    }
+    return;
+  }
+
+  if (action === 'jump-day-from-sheet') {
+    const day = target.dataset.day;
+    if (WEEKDAYS.includes(day)) {
+      appState.selectedDay = day;
+      appState.activeTab = 'today';
+      closeSheet();
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+    return;
+  }
+
+  if (action === 'select-cal-sem') {
+    const sem = target.dataset.sem;
+    if ((sem === 'odd' || sem === 'even') && appState.calendarSem !== sem) {
+      appState.calendarSem = sem;
+      const clock = getClockNow(appState.schedule.meta.timezone, store.getState().previewMinutes);
+      appState.calendarMonth = getDefaultMonthForSemester(appState.calendar, sem, clock.isoDate);
+      renderApp();
+    }
+    return;
+  }
+
+  if (action === 'select-cal-month') {
+    const month = target.dataset.month;
+    if (month && /^\d{4}-\d{2}$/.test(month) && appState.calendarMonth !== month) {
+      appState.calendarMonth = month;
+      renderApp();
+    }
+    return;
+  }
+
+  if (action === 'select-cal-filter') {
+    const filter = target.dataset.filter;
+    if (['all', 'cia', 'holiday', 'event', 'sat'].includes(filter) && appState.calendarFilter !== filter) {
+      appState.calendarFilter = filter;
+      renderApp();
+    }
+    return;
+  }
+
+  if (action === 'open-cal-day') {
+    const iso = target.dataset.iso;
+    if (iso && SAFE_ISO_RE.test(iso)) {
+      openSheet({ type: 'cal-day', iso });
     }
     return;
   }
@@ -1193,11 +1739,24 @@ async function registerServiceWorker() {
 
 async function init() {
   try {
-    const response = await fetch('./schedule.json', { credentials: 'same-origin' });
-    if (!response.ok) throw new Error('Failed to load schedule.json');
-    const raw = await response.json();
-    appState.schedule = validateSchedule(raw);
+    const [scheduleRes, calendarRes] = await Promise.all([
+      fetch('./schedule.json', { credentials: 'same-origin' }),
+      fetch('./calendar.json', { credentials: 'same-origin' }).catch(() => null)
+    ]);
+
+    if (!scheduleRes.ok) throw new Error('Failed to load schedule.json');
+    const rawSchedule = await scheduleRes.json();
+    appState.schedule = validateSchedule(rawSchedule);
     appState.courseDaysMap = precomputeCourseDays(appState.schedule);
+
+    if (calendarRes && calendarRes.ok) {
+      try {
+        const rawCal = await calendarRes.json();
+        appState.calendar = validateCalendar(rawCal);
+      } catch {
+        appState.calendar = null;
+      }
+    }
 
     renderApp();
     registerServiceWorker();

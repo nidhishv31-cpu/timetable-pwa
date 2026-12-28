@@ -65,6 +65,7 @@ function getFormatter(timezone) {
   if (!fmt) {
     fmt = new Intl.DateTimeFormat('en-US', {
       timeZone: timezone,
+      year: 'numeric',
       weekday: 'short',
       month: 'short',
       day: 'numeric',
@@ -77,6 +78,21 @@ function getFormatter(timezone) {
   }
   return fmt;
 }
+
+const MONTH_SHORT_TO_NUM = {
+  Jan: '01',
+  Feb: '02',
+  Mar: '03',
+  Apr: '04',
+  May: '05',
+  Jun: '06',
+  Jul: '07',
+  Aug: '08',
+  Sep: '09',
+  Oct: '10',
+  Nov: '11',
+  Dec: '12'
+};
 
 /**
  * Validates schedule.json shape on load so corrupt or tampered payloads fail closed.
@@ -106,6 +122,19 @@ export function validateSchedule(data) {
   return data;
 }
 
+/**
+ * Validates calendar.json shape on load so corrupt payloads fail gracefully.
+ */
+export function validateCalendar(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Invalid calendar payload');
+  }
+  if (!data.meta || !data.semesters || !data.days || typeof data.days !== 'object') {
+    throw new Error('Missing calendar metadata, semesters, or days');
+  }
+  return data;
+}
+
 export function parseTimeToMinutes(hhmm) {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
@@ -116,6 +145,38 @@ export function formatMinutesToHHMM(totalMinutes) {
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatMinutesTo12H(totalMinutes) {
+  const clamped = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+export function formatTime12H(hhmm) {
+  return formatMinutesTo12H(parseTimeToMinutes(hhmm));
+}
+
+export function formatTimeParts12H(hhmm) {
+  const mins = parseTimeToMinutes(hhmm);
+  const h24 = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  return {
+    time: `${h24 % 12 || 12}:${String(m).padStart(2, '0')}`,
+    period: h24 >= 12 ? 'PM' : 'AM'
+  };
+}
+
+export function formatTimeRange12H(startHHMM, endHHMM) {
+  const start = formatTimeParts12H(startHHMM);
+  const end = formatTimeParts12H(endHHMM);
+  if (start.period === end.period) {
+    return `${start.time}–${end.time} ${end.period}`;
+  }
+  return `${start.time} ${start.period}–${end.time} ${end.period}`;
 }
 
 export function formatDurationCompact(minutes) {
@@ -142,6 +203,7 @@ export function getClockNow(timezone = 'Asia/Kolkata', previewMinutes = null, da
   const formatter = getFormatter(timezone);
   const parts = formatter.formatToParts(now);
 
+  let year = '2026';
   let weekday = 'Mon';
   let month = 'Jan';
   let day = '1';
@@ -151,7 +213,8 @@ export function getClockNow(timezone = 'Asia/Kolkata', previewMinutes = null, da
 
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
-    if (p.type === 'weekday') weekday = p.value;
+    if (p.type === 'year') year = p.value;
+    else if (p.type === 'weekday') weekday = p.value;
     else if (p.type === 'month') month = p.value;
     else if (p.type === 'day') day = p.value;
     else if (p.type === 'hour') hourStr = p.value;
@@ -166,15 +229,18 @@ export function getClockNow(timezone = 'Asia/Kolkata', previewMinutes = null, da
   const dayKey = WEEKDAY_MAP[weekday] || 'mon';
   const isPreview = previewMinutes !== null && previewMinutes !== undefined;
   const minutes = isPreview ? previewMinutes : liveMinutes;
+  const monthNum = MONTH_SHORT_TO_NUM[month] || '01';
+  const isoDate = `${year}-${monthNum}-${String(day).padStart(2, '0')}`;
 
   return {
+    isoDate,
     dayKey,
     dayLabel: FULL_DAY_NAMES[dayKey] || 'Monday',
     dateLabel: `${month} ${day}`,
     isWeekend: dayKey === 'sat' || dayKey === 'sun',
     minutes,
     seconds: isPreview ? 0 : rawSecond,
-    timeLabel: formatMinutesToHHMM(minutes),
+    timeLabel: formatMinutesTo12H(minutes),
     isPreview
   };
 }
@@ -271,7 +337,7 @@ export function buildDayTimeline(schedule, dayKey, labBatch = 'both') {
       end: firstStartStr,
       startMin: resolved[0].startMin,
       endMin: resolved[firstClassIdx].startMin,
-      label: `No classes until ${firstStartStr}`
+      label: `No classes until ${formatTime12H(firstStartStr)}`
     });
   }
 
@@ -365,7 +431,7 @@ export function buildDayTimeline(schedule, dayKey, labBatch = 'both') {
   return result;
 }
 
-export function computeLiveStatus(schedule, clock, labBatch = 'both') {
+export function computeLiveStatus(schedule, clock, labBatch = 'both', calendarDay = null) {
   const dayStartMin = parseTimeToMinutes(schedule.meta.academicDay.start);
   const dayEndMin = parseTimeToMinutes(schedule.meta.academicDay.end);
   const dayProgressPct = Math.max(
@@ -373,18 +439,61 @@ export function computeLiveStatus(schedule, clock, labBatch = 'both') {
     Math.min(100, ((clock.minutes - dayStartMin) / (dayEndMin - dayStartMin)) * 100)
   );
 
-  if (clock.isWeekend) {
+  // Special non-class calendar days (Holiday, Campus Fest, CIA, Exam)
+  if (calendarDay && !calendarDay.wd && calendarDay.type) {
+    const nextDayKey = getNextClassDay(clock.dayKey);
+    if (calendarDay.type === 'holiday' || calendarDay.type === 'fest') {
+      return {
+        mode: 'calendar-off',
+        calendarKind: calendarDay.type,
+        calendarLabel: calendarDay.label,
+        calendarDay,
+        dayProgressPct: 0,
+        nextDayKey,
+        nextDayLabel: getDayLabel(nextDayKey),
+        effectiveDayKey: null,
+        currentBlock: null,
+        nextBlock: null
+      };
+    }
+    if (calendarDay.type === 'cia' || calendarDay.type === 'exam') {
+      return {
+        mode: 'calendar-exam',
+        calendarKind: calendarDay.type,
+        calendarLabel: calendarDay.label,
+        calendarDay,
+        dayProgressPct,
+        nextDayKey,
+        nextDayLabel: getDayLabel(nextDayKey),
+        effectiveDayKey: null,
+        currentBlock: null,
+        nextBlock: null
+      };
+    }
+  }
+
+  // Working Saturday follows a weekday timetable (e.g., "6 - Fri")
+  const effectiveDayKey =
+    calendarDay && calendarDay.follows && WEEKDAYS.includes(calendarDay.follows)
+      ? calendarDay.follows
+      : clock.isWeekend
+        ? null
+        : clock.dayKey;
+
+  if (!effectiveDayKey) {
     return {
       mode: 'weekend',
+      calendarDay,
       dayProgressPct: 0,
       nextDayKey: 'mon',
       nextDayLabel: 'Monday',
+      effectiveDayKey: null,
       currentBlock: null,
       nextBlock: null
     };
   }
 
-  const { classes } = buildDayTimeline(schedule, clock.dayKey, labBatch);
+  const { classes } = buildDayTimeline(schedule, effectiveDayKey, labBatch);
   const nowMin = clock.minutes;
 
   for (let idx = 0; idx < classes.length; idx++) {
@@ -396,6 +505,8 @@ export function computeLiveStatus(schedule, clock, labBatch = 'both') {
       const progressPct = Math.max(2, Math.min(100, (elapsed / total) * 100));
       return {
         mode: 'active',
+        calendarDay,
+        effectiveDayKey,
         dayProgressPct,
         currentBlock: block,
         nextBlock: classes[idx + 1] || null,
@@ -409,6 +520,8 @@ export function computeLiveStatus(schedule, clock, labBatch = 'both') {
     if (nowMin < block.startMin) {
       return {
         mode: 'upcoming',
+        calendarDay,
+        effectiveDayKey,
         dayProgressPct,
         currentBlock: null,
         nextBlock: block,
@@ -419,9 +532,11 @@ export function computeLiveStatus(schedule, clock, labBatch = 'both') {
     }
   }
 
-  const nextDayKey = getNextClassDay(clock.dayKey);
+  const nextDayKey = getNextClassDay(effectiveDayKey);
   return {
     mode: 'done',
+    calendarDay,
+    effectiveDayKey,
     dayProgressPct: 100,
     nextDayKey,
     nextDayLabel: getDayLabel(nextDayKey),
@@ -544,3 +659,222 @@ export function computeAtmosphere(minutes, resolvedTheme = 'light') {
     endColor: period[mode].end
   };
 }
+
+/* ==========================================================================
+   Academic Calendar Helpers (SASTRA 2026–2027 · B.Tech II–IV Year)
+   ========================================================================== */
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+const SHORT_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const FULL_DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function parseIsoParts(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return { y, m, d };
+}
+
+function isoToUtcMs(isoDate) {
+  const { y, m, d } = parseIsoParts(isoDate);
+  return Date.UTC(y, m - 1, d);
+}
+
+export function formatIsoDateShort(isoDate) {
+  const { m, d } = parseIsoParts(isoDate);
+  return `${SHORT_MONTHS[m - 1]} ${d}`;
+}
+
+export function formatIsoDateFull(isoDate) {
+  const { y, m, d } = parseIsoParts(isoDate);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return `${FULL_DOW[dow]}, ${SHORT_MONTHS[m - 1]} ${d}, ${y}`;
+}
+
+export function formatIsoDateRange(startIso, endIso) {
+  if (!endIso || startIso === endIso) return formatIsoDateShort(startIso);
+  const a = parseIsoParts(startIso);
+  const b = parseIsoParts(endIso);
+  if (a.m === b.m) {
+    return `${SHORT_MONTHS[a.m - 1]} ${a.d}–${b.d}`;
+  }
+  return `${SHORT_MONTHS[a.m - 1]} ${a.d} – ${SHORT_MONTHS[b.m - 1]} ${b.d}`;
+}
+
+export function getMonthLabel(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return `${FULL_MONTHS[m - 1]} ${y}`;
+}
+
+export function getMonthShortLabel(ym) {
+  const [, m] = ym.split('-').map(Number);
+  return SHORT_MONTHS[m - 1];
+}
+
+export function getCalendarDay(calendar, isoDate) {
+  if (!calendar || !calendar.days || !isoDate) return null;
+  return calendar.days[isoDate] || null;
+}
+
+export function getDefaultSemesterKey(calendar, isoDate) {
+  if (!calendar || !calendar.semesters) return 'even';
+  // If we're past Odd Sem exams (after Dec 15, 2026), default to Even Sem 2027
+  if (isoDate >= '2026-12-15') return 'even';
+  return 'odd';
+}
+
+export function getDefaultMonthForSemester(calendar, semKey, isoDate) {
+  const sem = calendar && calendar.semesters && calendar.semesters[semKey];
+  if (!sem || !Array.isArray(sem.months) || sem.months.length === 0) return '2027-01';
+  const curYm = isoDate ? isoDate.slice(0, 7) : '';
+  if (sem.months.includes(curYm)) return curYm;
+  return sem.months[0];
+}
+
+export function getSemesterStats(calendar, semKey) {
+  const sem = calendar.semesters[semKey];
+  const entries = Object.entries(calendar.days).filter(([, v]) => v.sem === semKey);
+  const holidayDates = entries.filter(([, v]) => v.type === 'holiday' || v.eventType === 'holiday');
+  const festSet = new Set(entries.filter(([, v]) => v.type === 'fest').map(([, v]) => v.label));
+  const ciaSet = new Set(entries.filter(([, v]) => v.type === 'cia').map(([, v]) => v.label));
+  const satClasses = entries.filter(([, v]) => Boolean(v.follows)).length;
+
+  return {
+    totalWorkingDays: sem.totalWorkingDays,
+    classDays: sem.classDays,
+    ciaDays: sem.ciaDays,
+    ciaCount: ciaSet.size,
+    holidayCount: holidayDates.length,
+    festCount: festSet.size,
+    satClasses
+  };
+}
+
+/**
+ * Builds grouped chronological key-date milestones for a semester
+ * (CIAs, exams, holidays, campus fests, deadlines, and working Saturdays).
+ */
+export function buildSemesterHighlights(calendar, semKey) {
+  const raw = [];
+  const sortedDates = Object.keys(calendar.days).sort();
+
+  for (const iso of sortedDates) {
+    const entry = calendar.days[iso];
+    if (entry.sem !== semKey) continue;
+
+    if (entry.type === 'cia' || entry.type === 'exam' || entry.type === 'holiday' || entry.type === 'fest' || entry.type === 'event') {
+      raw.push({
+        iso,
+        category: entry.type,
+        title: entry.label,
+        subtitle: entry.type === 'cia' ? 'Continuous Internal Assessment' : entry.type === 'fest' ? 'Campus Fest' : entry.type === 'holiday' ? 'Holiday' : entry.type === 'exam' ? 'University Exam' : 'Academic Deadline',
+        follows: null,
+        wd: null
+      });
+    }
+
+    if (entry.follows) {
+      raw.push({
+        iso,
+        category: 'sat',
+        title: `Working Saturday · Day ${entry.wd}`,
+        subtitle: `Follows ${getDayLabel(entry.follows)} timetable`,
+        follows: entry.follows,
+        wd: entry.wd
+      });
+    }
+
+    if (entry.event) {
+      const cat = entry.eventType === 'holiday' ? 'holiday' : 'event';
+      raw.push({
+        iso,
+        category: cat,
+        title: entry.event,
+        subtitle: entry.wd ? `Working Day ${entry.wd}` : 'Academic Deadline',
+        follows: null,
+        wd: entry.wd || null
+      });
+    }
+  }
+
+  // Merge consecutive single-category items with identical title (e.g. CIA I 3 days, Deepavali 3 days, Daksh 3 days)
+  const merged = [];
+  for (const item of raw) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.category === item.category &&
+      prev.title === item.title &&
+      item.category !== 'sat' &&
+      isoToUtcMs(item.iso) - isoToUtcMs(prev.endIso) === 86400000
+    ) {
+      prev.endIso = item.iso;
+      prev.dayCount += 1;
+    } else {
+      merged.push({
+        startIso: item.iso,
+        endIso: item.iso,
+        dayCount: 1,
+        category: item.category,
+        title: item.title,
+        subtitle: item.subtitle,
+        follows: item.follows,
+        wd: item.wd
+      });
+    }
+  }
+
+  return merged;
+}
+
+/**
+ * Returns the next upcoming milestone (semester start, CIA, holiday, fest, exam) on or after isoDate.
+ */
+export function getNextCalendarMilestone(calendar, isoDate) {
+  if (!calendar || !calendar.days || !isoDate) return null;
+  const sortedDates = Object.keys(calendar.days).sort();
+  for (const iso of sortedDates) {
+    if (iso < isoDate) continue;
+    const entry = calendar.days[iso];
+    if (entry.type === 'cia' || entry.type === 'holiday' || entry.type === 'fest' || entry.type === 'exam') {
+      return { iso, label: entry.label, category: entry.type };
+    }
+    if (entry.wd === 1) {
+      const semLabel = calendar.semesters[entry.sem]?.label || 'Semester';
+      return { iso, label: `${semLabel} starts`, category: 'start' };
+    }
+  }
+  return null;
+}
+
+/**
+ * Builds the 7-column Sun–Sat calendar cells for a given YYYY-MM month.
+ */
+export function buildMonthGrid(calendar, ym) {
+  const [year, month] = ym.split('-').map(Number);
+  const firstDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) {
+    cells.push({ kind: 'pad' });
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const dow = (firstDow + d - 1) % 7;
+    const entry = (calendar && calendar.days && calendar.days[iso]) || null;
+    cells.push({
+      kind: 'day',
+      dayNum: d,
+      iso,
+      dow,
+      dowShort: SHORT_DOW[dow],
+      isWeekend: dow === 0 || dow === 6,
+      entry
+    });
+  }
+  return cells;
+}
+

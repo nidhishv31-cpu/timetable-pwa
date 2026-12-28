@@ -122,6 +122,18 @@
   --course-ECE316R01: #624A7A;
   --course-ECE317: #2A6E4A;
   --course-INT309: #1E6378;
+
+  /* Academic Calendar Category Tokens (Light Mode — WCAG AA) */
+  --cal-cia: #B42318;
+  --cal-cia-soft: rgba(180, 35, 24, 0.11);
+  --cal-holiday: #157347;
+  --cal-holiday-soft: rgba(21, 115, 71, 0.11);
+  --cal-fest: #5B3FA6;
+  --cal-fest-soft: rgba(91, 63, 166, 0.11);
+  --cal-exam: #1D4ED8;
+  --cal-exam-soft: rgba(29, 78, 216, 0.11);
+  --cal-event: #9A5B13;
+  --cal-event-soft: rgba(154, 91, 19, 0.12);
 }
 
 /* ==========================================================================
@@ -190,4 +202,16 @@
   --course-ECE316R01: #B49AE0;
   --course-ECE317: #5ED084;
   --course-INT309: #5AC8FA;
+
+  /* Academic Calendar Category Tokens (Dark Mode — WCAG AA) */
+  --cal-cia: #FF6B6B;
+  --cal-cia-soft: rgba(255, 107, 107, 0.16);
+  --cal-holiday: #30D158;
+  --cal-holiday-soft: rgba(48, 209, 88, 0.16);
+  --cal-fest: #BF9EFF;
+  --cal-fest-soft: rgba(191, 158, 255, 0.16);
+  --cal-exam: #64A8F0;
+  --cal-exam-soft: rgba(100, 168, 240, 0.16);
+  --cal-event: #FFD60A;
+  --cal-event-soft: rgba(255, 214, 10, 0.16);
 }
