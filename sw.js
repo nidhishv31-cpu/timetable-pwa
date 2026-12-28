@@ -5,7 +5,7 @@
    - Stale-While-Revalidate for schedule.json (instant offline + fresh updates)
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v15';
+const CACHE_VERSION = 'timetable-pwa-v16';
 
 const PRECACHE_ASSETS = [
   './',
@@ -43,7 +43,10 @@ function isValidCacheableResponse(response) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(PRECACHE_ASSETS))
+    caches
+      .open(CACHE_VERSION)
+      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then(() => self.skipWaiting())
   );
 });
 

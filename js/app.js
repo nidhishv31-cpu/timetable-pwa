@@ -792,7 +792,16 @@ function renderTodayView(schedule, clock) {
         </button>
       </div>
     `
-    : '';
+    : `
+      <button
+        type="button"
+        class="smart-banner smart-banner--unmarked"
+        data-action="jump-sem-start"
+      >
+        <span><strong>Attendance starts Mon, Jan 4</strong> · Even Sem Day 1</span>
+        <span class="smart-banner-cta mono">Open Jan 4 →</span>
+      </button>
+    `;
 
   const primaryActionBtn = canMark
     ? ''

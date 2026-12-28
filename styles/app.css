@@ -339,11 +339,9 @@ input:focus-visible {
 @keyframes viewEnter {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -2201,37 +2199,35 @@ input:focus-visible {
    - Nested milky translucent day discs, pills, and floating frosted nav
    ========================================================================== */
 
-[data-theme="glass"] html,
 html[data-theme="glass"] {
   background-color: #2B3B4C;
-}
-
-[data-theme="glass"] body {
-  position: relative;
-  isolation: isolate;
-  background-color: transparent;
-}
-
-/* Fixed silk-wave slate backdrop (smooth scrolling on iOS & desktop) */
-[data-theme="glass"] body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 72% 52% at 10% 10%, rgba(126, 144, 162, 0.50) 0%, transparent 66%),
-    radial-gradient(ellipse 64% 66% at 88% 26%, rgba(24, 39, 55, 0.78) 0%, transparent 68%),
-    radial-gradient(ellipse 56% 54% at 16% 56%, rgba(30, 46, 62, 0.62) 0%, transparent 66%),
-    radial-gradient(ellipse 74% 48% at 78% 66%, rgba(110, 128, 146, 0.36) 0%, transparent 64%),
-    radial-gradient(ellipse 76% 50% at 18% 92%, rgba(118, 136, 154, 0.44) 0%, transparent 68%),
-    radial-gradient(ellipse 68% 54% at 88% 92%, rgba(18, 30, 44, 0.86) 0%, transparent 68%),
+  background-image:
+    radial-gradient(ellipse 78% 48% at 10% 8%, rgba(126, 144, 162, 0.48) 0%, transparent 66%),
+    radial-gradient(ellipse 68% 54% at 88% 22%, rgba(24, 39, 55, 0.72) 0%, transparent 68%),
+    radial-gradient(ellipse 60% 48% at 16% 56%, rgba(30, 46, 62, 0.56) 0%, transparent 66%),
+    radial-gradient(ellipse 74% 44% at 78% 68%, rgba(110, 128, 146, 0.34) 0%, transparent 64%),
+    radial-gradient(ellipse 76% 46% at 18% 92%, rgba(118, 136, 154, 0.40) 0%, transparent 68%),
+    radial-gradient(ellipse 68% 50% at 88% 94%, rgba(18, 30, 44, 0.80) 0%, transparent 68%),
     linear-gradient(
-      158deg var(--in-oklab),
-      var(--hero-grad-start) 0%,
+      160deg,
+      #3E5062 0%,
       #344759 48%,
-      var(--hero-grad-end) 100%
+      #1B2A38 100%
     );
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  min-height: 100%;
+}
+
+html[data-theme="glass"] body {
+  background-color: transparent;
+  background-image: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme="glass"] {
+    background-attachment: fixed;
+  }
 }
 
 [data-theme="glass"] .atmo-header {
@@ -2242,7 +2238,6 @@ html[data-theme="glass"] {
 
 [data-theme="glass"] .header-title {
   color: #FFFFFF;
-  text-shadow: 0 2px 16px rgba(10, 20, 32, 0.24);
 }
 
 [data-theme="glass"] .icon-btn {
@@ -2796,42 +2791,34 @@ html[data-theme="glass"] {
   background: linear-gradient(135deg, #6E7680, #343A42);
 }
 
-[data-theme="glass"][data-glass-tint="indigo"] html,
 html[data-theme="glass"][data-glass-tint="indigo"] {
   background-color: #1E2242;
-}
-
-[data-theme="glass"][data-glass-tint="indigo"] body::before {
-  background:
+  background-image:
     radial-gradient(ellipse 72% 52% at 10% 10%, rgba(120, 128, 196, 0.44) 0%, transparent 66%),
     radial-gradient(ellipse 64% 66% at 88% 26%, rgba(22, 24, 58, 0.84) 0%, transparent 68%),
     radial-gradient(ellipse 74% 48% at 78% 66%, rgba(102, 112, 178, 0.34) 0%, transparent 64%),
     radial-gradient(ellipse 68% 54% at 88% 92%, rgba(14, 16, 42, 0.88) 0%, transparent 68%),
-    linear-gradient(158deg var(--in-oklab), #363C68 0%, #262B4E 48%, #181C38 100%);
+    linear-gradient(160deg, #363C68 0%, #262B4E 48%, #181C38 100%);
 }
 
 [data-theme="glass"][data-glass-tint="indigo"] {
-  --bg-sheet: rgba(24, 28, 54, 0.86);
-  --bg-tabbar: rgba(24, 28, 54, 0.66);
+  --bg-sheet: rgba(24, 28, 54, 0.90);
+  --bg-tabbar: rgba(24, 28, 54, 0.72);
 }
 
-[data-theme="glass"][data-glass-tint="mist"] html,
 html[data-theme="glass"][data-glass-tint="mist"] {
   background-color: #323840;
-}
-
-[data-theme="glass"][data-glass-tint="mist"] body::before {
-  background:
+  background-image:
     radial-gradient(ellipse 72% 52% at 10% 10%, rgba(168, 174, 182, 0.44) 0%, transparent 66%),
     radial-gradient(ellipse 64% 66% at 88% 26%, rgba(36, 40, 46, 0.80) 0%, transparent 68%),
     radial-gradient(ellipse 74% 48% at 78% 66%, rgba(138, 144, 152, 0.34) 0%, transparent 64%),
     radial-gradient(ellipse 68% 54% at 88% 92%, rgba(28, 32, 38, 0.86) 0%, transparent 68%),
-    linear-gradient(158deg var(--in-oklab), #4D555F 0%, #383F48 48%, #252A31 100%);
+    linear-gradient(160deg, #4D555F 0%, #383F48 48%, #252A31 100%);
 }
 
 [data-theme="glass"][data-glass-tint="mist"] {
-  --bg-sheet: rgba(34, 39, 46, 0.86);
-  --bg-tabbar: rgba(34, 39, 46, 0.66);
+  --bg-sheet: rgba(34, 39, 46, 0.90);
+  --bg-tabbar: rgba(34, 39, 46, 0.72);
 }
 
 [data-theme="glass"] .smart-banner,
@@ -2905,11 +2892,9 @@ html[data-theme="glass"][data-glass-tint="mist"] {
 }
 
 [data-theme="glass"] .app-toast {
-  background: rgba(18, 30, 44, 0.90);
+  background: rgba(18, 30, 44, 0.94);
   color: #FFFFFF;
   border: 1px solid var(--glass-rim);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
 }
 
 [data-theme="glass"] .app-toast-btn {
@@ -2954,17 +2939,11 @@ select {
   }
 }
 
-/* Offscreen painting optimization for silky 120Hz ProMotion scrolling */
-.course-card,
-.cal-event-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 180px;
-}
-
-/* GPU-composited Glass backdrop tuned for 120fps iOS WebKit scrolling */
-[data-theme="glass"] body::before {
-  transform: translateZ(0);
-  will-change: transform;
+/* Disable contain inside Glass cards so iOS WebKit never clips backdrop-filter */
+[data-theme="glass"] .class-card,
+[data-theme="glass"] .course-card,
+[data-theme="glass"] .week-grid-card {
+  contain: none;
 }
 
 [data-theme="glass"] .status-card,
@@ -2975,8 +2954,8 @@ select {
 [data-theme="glass"] .cal-kpi-card,
 [data-theme="glass"] .cal-event-card,
 [data-theme="glass"] .week-grid-card {
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
 }
 
 /* 6.9" iPhone 16 Pro Max viewport tuning (>= 430px wide) */
