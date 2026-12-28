@@ -1,7 +1,7 @@
 {
-  "name": "Timetable — Section A",
+  "name": "Timetable — Section E",
   "short_name": "Timetable",
-  "description": "Offline-first college timetable for Section A, Vidyut Vihar.",
+  "description": "Offline-first college timetable for Section E, Vidyut Vihar.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

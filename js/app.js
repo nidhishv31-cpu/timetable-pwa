@@ -574,7 +574,7 @@ function renderWeekView(schedule, clock) {
       const primaryCode = cell.courses[0];
       const primaryCourse = schedule.courses[primaryCode];
       const codeLabel = cell.isSplitLab ? 'LAB ×2' : primaryCode;
-      const subLabel = cell.isSplitLab ? 'Comm / DSP' : primaryCourse.shortTitle;
+      const subLabel = cell.isSplitLab ? 'FPGA / MW' : primaryCourse.shortTitle;
 
       const btnClasses = [
         'week-cell-btn',
@@ -778,20 +778,20 @@ function renderSheet() {
       <div class="sheet-section">
         <div class="sheet-label">
           <span>Lab Batch</span>
-          <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">Mon &amp; Fri</span>
+          <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">Mon &amp; Thu</span>
         </div>
         <div class="segmented segmented--stacked" role="group" aria-label="Lab batch preference">
           <button type="button" class="segmented-btn" data-action="set-lab" data-value="both" aria-pressed="${
             prefs.labBatch === 'both'
           }">Both Labs</button>
-          <button type="button" class="segmented-btn" data-action="set-lab" data-value="mon-comm" aria-pressed="${
-            prefs.labBatch === 'mon-comm'
-          }">Mon: Comm / Fri: DSP</button>
-          <button type="button" class="segmented-btn" data-action="set-lab" data-value="mon-dsp" aria-pressed="${
-            prefs.labBatch === 'mon-dsp'
-          }">Mon: DSP / Fri: Comm</button>
+          <button type="button" class="segmented-btn" data-action="set-lab" data-value="mon-fpga" aria-pressed="${
+            prefs.labBatch === 'mon-fpga'
+          }">Mon: FPGA / Thu: Microwave</button>
+          <button type="button" class="segmented-btn" data-action="set-lab" data-value="mon-mw" aria-pressed="${
+            prefs.labBatch === 'mon-mw'
+          }">Mon: Microwave / Thu: FPGA</button>
         </div>
-        <p class="sheet-helper">Filters the split lab sessions on Monday (08:45–10:45) and Friday (15:15–17:15).</p>
+        <p class="sheet-helper">Filters the split lab sessions on Monday and Thursday (13:00–15:00).</p>
       </div>
 
       <div class="sheet-section">

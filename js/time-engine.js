@@ -196,13 +196,13 @@ export function resolveSlotCourses(dayKey, entry, labBatch = 'both') {
   if (!entry.splitLab) {
     return [...entry.courses];
   }
-  if (labBatch === 'mon-comm') {
-    return dayKey === 'mon' ? ['ECE302R01'] : ['ECE205'];
+  if (labBatch === 'mon-fpga') {
+    return dayKey === 'mon' ? ['ECE317'] : ['ECE305R01'];
   }
-  if (labBatch === 'mon-dsp') {
-    return dayKey === 'mon' ? ['ECE205'] : ['ECE302R01'];
+  if (labBatch === 'mon-mw') {
+    return dayKey === 'mon' ? ['ECE305R01'] : ['ECE317'];
   }
-  return ['ECE302R01', 'ECE205'];
+  return [...entry.courses];
 }
 
 /**

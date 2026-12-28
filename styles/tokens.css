@@ -115,14 +115,13 @@
   --hero-card-border: rgba(28, 28, 30, 0.09);
 
   /* Restrained Subject Accent Rails (Light Mode — Swiss Mineral Tones) */
-  --course-CSE302: #245B8E;
-  --course-ECE204: #1C6D69;
-  --course-ECE205: #2A6E4A;
-  --course-ECE301: #B34D22;
-  --course-ECE302R01: #9E6214;
-  --course-EIE104R01: #624A7A;
-  --course-INT301: #1E6378;
-  --course-MAT303: #993746;
+  --course-CSE313: #245B8E;
+  --course-ECE206R02: #1C6D69;
+  --course-ECE304R01: #B34D22;
+  --course-ECE305R01: #9E6214;
+  --course-ECE316R01: #624A7A;
+  --course-ECE317: #2A6E4A;
+  --course-INT309: #1E6378;
 }
 
 /* ==========================================================================
@@ -184,12 +183,11 @@
   --hero-card-border: rgba(255, 255, 255, 0.12);
 
   /* Restrained Subject Accent Rails (Dark Mode — iOS System-Inspired Tones) */
-  --course-CSE302: #64A8F0;
-  --course-ECE204: #5AC8C2;
-  --course-ECE205: #5ED084;
-  --course-ECE301: #FF8A5C;
-  --course-ECE302R01: #FFB340;
-  --course-EIE104R01: #B49AE0;
-  --course-INT301: #5AC8FA;
-  --course-MAT303: #FF788A;
+  --course-CSE313: #64A8F0;
+  --course-ECE206R02: #5AC8C2;
+  --course-ECE304R01: #FF8A5C;
+  --course-ECE305R01: #FFB340;
+  --course-ECE316R01: #B49AE0;
+  --course-ECE317: #5ED084;
+  --course-INT309: #5AC8FA;
 }

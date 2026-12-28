@@ -4,7 +4,9 @@
    and preview time override in localStorage with strict schema validation.
    ========================================================================== */
 
-const STORAGE_KEY = 'timetable.sectionA.v1';
+const STORAGE_KEY = 'timetable.sectionE.v1';
+const LEGACY_STORAGE_KEY = 'timetable.sectionA.v1';
+const VALID_LAB_BATCHES = ['both', 'mon-fpga', 'mon-mw'];
 const MAX_VENUE_LENGTH = 48;
 const SAFE_COURSE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
@@ -12,7 +14,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const DEFAULT_PREFS = Object.freeze({
   theme: 'auto',          // 'auto' | 'light' | 'dark'
-  labBatch: 'both',       // 'both' | 'mon-comm' | 'mon-dsp'
+  labBatch: 'both',       // 'both' | 'mon-fpga' | 'mon-mw'
   customVenues: {},       // { [courseCode]: string }
   previewMinutes: null    // null (live) | 0..1439
 });
@@ -40,14 +42,25 @@ function sanitizeCustomVenues(rawVenues) {
 function safeRead() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_PREFS, customVenues: {} };
+    if (!raw) {
+      const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacyRaw) {
+        const legacyParsed = JSON.parse(legacyRaw);
+        const migratedTheme =
+          legacyParsed && ['auto', 'light', 'dark'].includes(legacyParsed.theme)
+            ? legacyParsed.theme
+            : 'auto';
+        return { ...DEFAULT_PREFS, theme: migratedTheme, customVenues: {} };
+      }
+      return { ...DEFAULT_PREFS, customVenues: {} };
+    }
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ...DEFAULT_PREFS, customVenues: {} };
     }
     return {
       theme: ['auto', 'light', 'dark'].includes(parsed.theme) ? parsed.theme : 'auto',
-      labBatch: ['both', 'mon-comm', 'mon-dsp'].includes(parsed.labBatch) ? parsed.labBatch : 'both',
+      labBatch: VALID_LAB_BATCHES.includes(parsed.labBatch) ? parsed.labBatch : 'both',
       customVenues: sanitizeCustomVenues(parsed.customVenues),
       previewMinutes:
         typeof parsed.previewMinutes === 'number' &&
@@ -97,7 +110,7 @@ export function createStore() {
     },
 
     setLabBatch(labBatch) {
-      if (!['both', 'mon-comm', 'mon-dsp'].includes(labBatch)) return;
+      if (!VALID_LAB_BATCHES.includes(labBatch)) return;
       if (state.labBatch === labBatch) return;
       state = { ...state, labBatch };
       safeWrite(state);

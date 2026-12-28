@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Timetable",
-    "section": "A",
+    "section": "E",
     "building": "Vidyut Vihar",
     "timezone": "Asia/Kolkata",
     "academicDay": {
@@ -10,77 +10,68 @@
     }
   },
   "courses": {
-    "CSE302": {
-      "code": "CSE302",
-      "title": "Computer Networks",
-      "shortTitle": "Networks",
-      "faculty": "Parvathy, A",
+    "CSE313": {
+      "code": "CSE313",
+      "title": "Cryptography & Network Security",
+      "shortTitle": "Crypto & Sec",
+      "faculty": "Amirtharajan, R",
       "venue": "ROTATION, VIDYUT VIHAR",
       "type": "lecture",
       "isRotation": true
     },
-    "ECE204": {
-      "code": "ECE204",
-      "title": "Digital Signal Processing",
-      "shortTitle": "DSP",
-      "faculty": "Narasimhan, K",
-      "venue": "VV346, VIDYUT VIHAR",
+    "ECE206R02": {
+      "code": "ECE206R02",
+      "title": "Antenna & Wave Propagation",
+      "shortTitle": "Antennas",
+      "faculty": "Ramya Vijay",
+      "venue": "VV214, VIDYUT VIHAR",
       "type": "lecture",
       "isRotation": false
     },
-    "ECE205": {
-      "code": "ECE205",
-      "title": "Digital Signal Processing Laboratory",
-      "shortTitle": "DSP Lab",
-      "faculty": "Abirami, K",
+    "ECE304R01": {
+      "code": "ECE304R01",
+      "title": "Microwave Engineering",
+      "shortTitle": "Microwave",
+      "faculty": "Sujanth Narayan K G",
+      "venue": "VV214, VIDYUT VIHAR",
+      "type": "lecture",
+      "isRotation": false
+    },
+    "ECE305R01": {
+      "code": "ECE305R01",
+      "title": "Microwave Laboratory",
+      "shortTitle": "Microwave Lab",
+      "faculty": "Sujanth Narayan K G",
       "venue": "LAB, VIDYUT VIHAR",
       "type": "lab",
       "isRotation": false
     },
-    "ECE301": {
-      "code": "ECE301",
-      "title": "Digital Communication",
-      "shortTitle": "Digital Comm",
-      "faculty": "Rajesh, A",
-      "venue": "VV346, VIDYUT VIHAR",
+    "ECE316R01": {
+      "code": "ECE316R01",
+      "title": "Digital VLSI Design",
+      "shortTitle": "Digital VLSI",
+      "faculty": "Jeyanthi J E",
+      "venue": "VV214, VIDYUT VIHAR",
       "type": "lecture",
       "isRotation": false
     },
-    "ECE302R01": {
-      "code": "ECE302R01",
-      "title": "Communication Laboratory",
-      "shortTitle": "Comm Lab",
-      "faculty": "Rajesh, A",
+    "ECE317": {
+      "code": "ECE317",
+      "title": "FPGA Laboratory",
+      "shortTitle": "FPGA Lab",
+      "faculty": "Jeyanthi J E",
       "venue": "LAB, VIDYUT VIHAR",
       "type": "lab",
       "isRotation": false
     },
-    "EIE104R01": {
-      "code": "EIE104R01",
-      "title": "Control Engineering",
-      "shortTitle": "Control Eng",
-      "faculty": "Vijayarekha, K",
-      "venue": "VV346, VIDYUT VIHAR",
-      "type": "lecture",
-      "isRotation": false
-    },
-    "INT301": {
-      "code": "INT301",
-      "title": "Network Tools & Techniques",
-      "shortTitle": "Net Tools",
-      "faculty": "Nithya, C",
+    "INT309": {
+      "code": "INT309",
+      "title": "Domain-Centric Security",
+      "shortTitle": "Domain Sec",
+      "faculty": "Elamaran, V",
       "venue": "ROTATION, VIDYUT VIHAR",
       "type": "lecture",
       "isRotation": true
-    },
-    "MAT303": {
-      "code": "MAT303",
-      "title": "Probability and Random Processes",
-      "shortTitle": "Probability",
-      "faculty": "Sathiamoorthy, G",
-      "venue": "VV346, VIDYUT VIHAR",
-      "type": "lecture",
-      "isRotation": false
     }
   },
   "slots": [
@@ -106,54 +97,54 @@
   ],
   "weekly": {
     "mon": {
-      "1": { "courses": ["ECE302R01", "ECE205"], "splitLab": true },
-      "2": { "courses": ["ECE302R01", "ECE205"], "splitLab": true },
-      "3": { "courses": ["ECE204"] },
-      "4": { "courses": ["EIE104R01"] },
-      "5": null,
-      "6": { "courses": ["CSE302"] },
-      "7": null,
+      "1": { "courses": ["ECE206R02"] },
+      "2": { "courses": ["ECE304R01"] },
+      "3": { "courses": ["INT309"] },
+      "4": null,
+      "5": { "courses": ["ECE317", "ECE305R01"], "splitLab": true },
+      "6": { "courses": ["ECE317", "ECE305R01"], "splitLab": true },
+      "7": { "courses": ["CSE313"] },
       "8": null
     },
     "tue": {
-      "1": { "courses": ["INT301"] },
-      "2": { "courses": ["CSE302"] },
-      "3": { "courses": ["EIE104R01"] },
+      "1": { "courses": ["CSE313"] },
+      "2": null,
+      "3": { "courses": ["ECE206R02"] },
       "4": null,
-      "5": { "courses": ["ECE301"] },
-      "6": { "courses": ["MAT303"] },
-      "7": { "courses": ["ECE204"] },
+      "5": { "courses": ["ECE316R01"] },
+      "6": { "courses": ["INT309"] },
+      "7": null,
       "8": null
     },
     "wed": {
-      "1": null,
+      "1": { "courses": ["INT309"] },
       "2": null,
-      "3": { "courses": ["ECE204"] },
+      "3": null,
       "4": null,
-      "5": { "courses": ["EIE104R01"] },
-      "6": { "courses": ["INT301"] },
-      "7": { "courses": ["ECE301"] },
-      "8": { "courses": ["MAT303"] }
-    },
-    "thu": {
-      "1": null,
-      "2": null,
-      "3": { "courses": ["ECE301"] },
-      "4": { "courses": ["MAT303"] },
-      "5": null,
-      "6": { "courses": ["INT301"] },
-      "7": { "courses": ["CSE302"] },
+      "5": { "courses": ["ECE316R01"] },
+      "6": { "courses": ["CSE313"] },
+      "7": null,
       "8": null
     },
+    "thu": {
+      "1": { "courses": ["ECE304R01"] },
+      "2": null,
+      "3": { "courses": ["ECE316R01"] },
+      "4": null,
+      "5": { "courses": ["ECE305R01", "ECE317"], "splitLab": true },
+      "6": { "courses": ["ECE305R01", "ECE317"], "splitLab": true },
+      "7": { "courses": ["INT309"] },
+      "8": { "courses": ["INT309"] }
+    },
     "fri": {
-      "1": { "courses": ["INT301"] },
-      "2": { "courses": ["INT301"] },
-      "3": { "courses": ["EIE104R01"] },
-      "4": { "courses": ["ECE204"] },
-      "5": null,
-      "6": { "courses": ["CSE302"] },
-      "7": { "courses": ["ECE302R01", "ECE205"], "splitLab": true },
-      "8": { "courses": ["ECE302R01", "ECE205"], "splitLab": true }
+      "1": { "courses": ["ECE316R01"] },
+      "2": { "courses": ["ECE206R02"] },
+      "3": { "courses": ["CSE313"] },
+      "4": null,
+      "5": { "courses": ["ECE304R01"] },
+      "6": null,
+      "7": null,
+      "8": null
     }
   }
 }

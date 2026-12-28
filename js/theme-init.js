@@ -1,7 +1,9 @@
 /* Anti-FOUC theme bootstrap — externalized so strict CSP can ban inline scripts */
 (function () {
   try {
-    var raw = localStorage.getItem('timetable.sectionA.v1');
+    var raw =
+      localStorage.getItem('timetable.sectionE.v1') ||
+      localStorage.getItem('timetable.sectionA.v1');
     var prefs = raw ? JSON.parse(raw) : {};
     var pref = prefs && typeof prefs.theme === 'string' ? prefs.theme : 'auto';
     var prefersDark =
