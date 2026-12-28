@@ -8,6 +8,14 @@
 
 import { createStore } from './store.js';
 import {
+  SASTRA_POLICY,
+  computeCourseAttendance,
+  computeOverallAttendance,
+  createAttendanceStore,
+  getWeekdayIsoInWeek,
+  shiftIsoDate
+} from './attendance.js';
+import {
   WEEKDAYS,
   buildDayTimeline,
   buildMonthGrid,
@@ -38,6 +46,7 @@ import {
 import { icon } from './icons.js';
 
 const store = createStore();
+const attendanceStore = createAttendanceStore();
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const SAFE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -47,9 +56,12 @@ const appState = {
   calendar: null,
   activeTab: 'today',         // 'today' | 'week' | 'calendar' | 'courses'
   selectedDay: null,          // 'mon'..'fri'
+  selectedDate: null,         // 'YYYY-MM-DD' for attendance logging on Today tab
   calendarMonth: null,        // 'YYYY-MM'
   calendarFilter: 'all',      // 'all' | 'cia' | 'holiday' | 'event' | 'sat'
-  sheet: null,                // null | { type: 'settings' } | { type: 'venue', code } | { type: 'detail', cell } | { type: 'cal-day', iso }
+  sheet: null,                // null | settings | venue | detail | cal-day | policy | course-att
+  resetConfirm: false,
+  backupMessage: '',
   swStatus: 'Checking offline cache…',
   lastRenderedTab: null,
   lastLiveMinuteKey: null,
@@ -388,7 +400,8 @@ function renderHeader(schedule, clock, atmo) {
     clock.timeLabel
   )} IST</span>`;
   if (appState.activeTab === 'courses') {
-    subtitleText = `Section ${escapeHtml(schedule.meta.section)} · ${Object.keys(schedule.courses).length} courses`;
+    const targetPct = attendanceStore.getState().targetPct || 75;
+    subtitleText = `Section ${escapeHtml(schedule.meta.section)} · ${targetPct}% SASTRA Rule`;
   } else if (appState.activeTab === 'calendar' && appState.calendar) {
     const semLabel = appState.calendar.semesters.even?.label || 'Even Sem 2027';
     subtitleText = `${escapeHtml(semLabel)} · ${escapeHtml(appState.calendar.meta.programme)}`;
@@ -412,10 +425,89 @@ function renderHeader(schedule, clock, atmo) {
 }
 
 /* ==========================================================================
-   Today Tab View
+   Today Tab View (with 1-Tap Individual Class Attendance Marking)
    ========================================================================== */
 
-function renderClassCardHtml(schedule, block, isViewingToday, clock) {
+function formatBunkBadgeShort(stats) {
+  if (stats.pct !== null && stats.pct < stats.targetPct) {
+    return {
+      text: `${Math.round(stats.pct)}% · Need ${stats.mustAttendNow}h`,
+      cls: stats.pct < 65 ? 'att-inline-meta--danger' : 'att-inline-meta--warn'
+    };
+  }
+  const bunks = Math.max(0, stats.semesterBunksLeft);
+  const bunkStr = stats.isLab
+    ? `${Math.floor(bunks / 2)} lab${Math.floor(bunks / 2) === 1 ? '' : 's'} left`
+    : `${bunks} bunk${bunks === 1 ? '' : 's'} left`;
+  if (stats.pct === null) {
+    return { text: bunkStr, cls: '' };
+  }
+  return {
+    text: `${Math.round(stats.pct)}% · ${bunkStr}`,
+    cls: bunks <= 2 ? 'att-inline-meta--warn' : ''
+  };
+}
+
+function renderAttendanceMarkRow(isoDate, courseCode, slotIds, courseStats) {
+  const slotPart = slotIds.join('-');
+  const hours = slotIds.length;
+  const rec = attendanceStore.getRecord(isoDate, courseCode, slotIds);
+  const status = rec ? rec.status : null;
+  const statInfo = formatBunkBadgeShort(courseStats);
+
+  return `
+    <div class="att-mark-row">
+      <div class="att-mark-group" role="group" aria-label="Attendance for ${escapeHtml(courseCode)}">
+        <button
+          type="button"
+          class="att-mark-btn att-mark-btn--present"
+          data-action="mark-att"
+          data-iso="${escapeHtml(isoDate)}"
+          data-course="${escapeHtml(courseCode)}"
+          data-slots="${escapeHtml(slotPart)}"
+          data-hours="${hours}"
+          data-status="present"
+          aria-pressed="${status === 'present'}"
+        >
+          ${icon('check', 13)}
+          <span>Present</span>
+        </button>
+        <button
+          type="button"
+          class="att-mark-btn att-mark-btn--absent"
+          data-action="mark-att"
+          data-iso="${escapeHtml(isoDate)}"
+          data-course="${escapeHtml(courseCode)}"
+          data-slots="${escapeHtml(slotPart)}"
+          data-hours="${hours}"
+          data-status="absent"
+          aria-pressed="${status === 'absent'}"
+        >
+          ${icon('close', 13)}
+          <span>Absent</span>
+        </button>
+        <button
+          type="button"
+          class="att-mark-btn att-mark-btn--cancelled"
+          data-action="mark-att"
+          data-iso="${escapeHtml(isoDate)}"
+          data-course="${escapeHtml(courseCode)}"
+          data-slots="${escapeHtml(slotPart)}"
+          data-hours="${hours}"
+          data-status="cancelled"
+          aria-pressed="${status === 'cancelled'}"
+          aria-label="Class cancelled or off"
+        >
+          ${icon('minus', 13)}
+          <span>Off</span>
+        </button>
+      </div>
+      <span class="att-inline-meta mono ${statInfo.cls}">${escapeHtml(statInfo.text)}</span>
+    </div>
+  `;
+}
+
+function renderClassCardHtml(schedule, block, isViewingToday, clock, activeIsoDate, overallAtt) {
   const isPast = isViewingToday && clock.minutes >= block.endMin;
   const isActive = isViewingToday && clock.minutes >= block.startMin && clock.minutes < block.endMin;
   const primaryCourse = schedule.courses[block.courses[0]];
@@ -469,6 +561,7 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
               <span class="class-faculty">${icon('user', 14)} ${escapeHtml(course.faculty)}</span>
               ${renderVenuePillHtml(course)}
             </div>
+            ${renderAttendanceMarkRow(activeIsoDate, code, block.slotIds, overallAtt.perCourse[code])}
           </div>
         `;
       })
@@ -507,6 +600,12 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
         <span class="class-faculty">${icon('user', 14)} ${escapeHtml(primaryCourse.faculty)}</span>
         ${renderVenuePillHtml(primaryCourse)}
       </div>
+      ${renderAttendanceMarkRow(
+        activeIsoDate,
+        primaryCourse.code,
+        block.slotIds,
+        overallAtt.perCourse[primaryCourse.code]
+      )}
       ${activeFooterHtml}
     </article>
   `;
@@ -514,15 +613,21 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock) {
 
 function renderTodayView(schedule, clock) {
   const prefs = store.getState();
-  const calDay = getCalendarDay(appState.calendar, clock.isoDate);
+  const attState = attendanceStore.getState();
+  const overallAtt = computeOverallAttendance(schedule, appState.calendar, attState, prefs.labBatch);
+
+  const calDayToday = getCalendarDay(appState.calendar, clock.isoDate);
   const liveTodayKey =
-    calDay && calDay.follows && WEEKDAYS.includes(calDay.follows)
-      ? calDay.follows
+    calDayToday && calDayToday.follows && WEEKDAYS.includes(calDayToday.follows)
+      ? calDayToday.follows
       : !clock.isWeekend
         ? clock.dayKey
         : null;
+
+  const activeIsoDate = appState.selectedDate || clock.isoDate;
+  const activeCalDay = getCalendarDay(appState.calendar, activeIsoDate);
   const dayKey = appState.selectedDay || liveTodayKey || 'mon';
-  const isViewingToday = Boolean(liveTodayKey && dayKey === liveTodayKey);
+  const isViewingToday = Boolean(liveTodayKey && activeIsoDate === clock.isoDate && dayKey === liveTodayKey);
 
   const { items, classes } = buildDayTimeline(schedule, dayKey, prefs.labBatch);
 
@@ -560,16 +665,49 @@ function renderTodayView(schedule, clock) {
           </div>
         `;
       }
-      return renderClassCardHtml(schedule, item, isViewingToday, clock);
+      return renderClassCardHtml(schedule, item, isViewingToday, clock, activeIsoDate, overallAtt);
     })
     .join('');
 
   const totalHours = classes.reduce((sum, b) => sum + (b.endMin - b.startMin) / 60, 0);
   const summaryStr = `${classes.length} ${classes.length === 1 ? 'session' : 'sessions'} · ${totalHours} hr`;
 
+  const dateTag = activeCalDay && typeof activeCalDay.wd === 'number'
+    ? `${formatIsoDateShort(activeIsoDate)} · D${activeCalDay.wd}`
+    : formatIsoDateShort(activeIsoDate);
+  const showTodayJump = activeIsoDate !== clock.isoDate;
+
   viewEl.innerHTML = `
     <div class="day-selector" role="tablist" aria-label="Select weekday">
       ${pillsHtml}
+    </div>
+    <div class="att-day-bar" aria-label="Attendance date selector">
+      <div class="att-date-nav">
+        <button type="button" class="att-step-btn" data-action="step-date" data-delta="-1" aria-label="Previous day">
+          ${icon('chevronLeft', 16)}
+        </button>
+        <span class="att-date-label mono">${escapeHtml(dateTag)}</span>
+        <button type="button" class="att-step-btn" data-action="step-date" data-delta="1" aria-label="Next day">
+          ${icon('chevronRight', 16)}
+        </button>
+      </div>
+      <div class="att-day-actions">
+        ${
+          showTodayJump
+            ? '<button type="button" class="att-mini-btn" data-action="reset-date-today">Today</button>'
+            : ''
+        }
+        <button
+          type="button"
+          class="att-mini-btn att-mini-btn--live"
+          data-action="mark-all-present"
+          data-iso="${escapeHtml(activeIsoDate)}"
+          data-day="${escapeHtml(dayKey)}"
+        >
+          ${icon('check', 13)}
+          <span>All Present</span>
+        </button>
+      </div>
     </div>
     <div class="timeline-head">
       <h2 class="timeline-day-title">${escapeHtml(getDayLabel(dayKey))}</h2>
@@ -1008,17 +1146,132 @@ function renderCalendarView(calendar, clock) {
    Courses Tab View (Uses Precomputed Hours & Days)
    ========================================================================== */
 
+function formatCourseBunkPill(stats) {
+  if (stats.conducted > 0 && stats.pct < stats.targetPct) {
+    const tone = stats.pct < 65 ? 'bunk-chip--danger' : 'bunk-chip--warn';
+    if (stats.isLab) {
+      const sessionsNeeded = Math.ceil(stats.mustAttendNow / 2);
+      return {
+        cls: `bunk-chip ${tone}`,
+        text: `Attend next ${sessionsNeeded} lab${sessionsNeeded === 1 ? '' : 's'} (${stats.mustAttendNow}h) for ${stats.targetPct}%`
+      };
+    }
+    return {
+      cls: `bunk-chip ${tone}`,
+      text: `Attend next ${stats.mustAttendNow} hr${stats.mustAttendNow === 1 ? '' : 's'} for ${stats.targetPct}%`
+    };
+  }
+
+  if (stats.semesterBunksLeft <= 0) {
+    return {
+      cls: 'bunk-chip bunk-chip--danger',
+      text: `0 bunks left (${stats.targetPct}% limit)`
+    };
+  }
+
+  const tone = stats.semesterBunksLeft <= (stats.isLab ? 2 : 2) ? 'bunk-chip--warn' : '';
+  if (stats.isLab) {
+    const labSessions = Math.floor(stats.semesterBunksLeft / 2);
+    return {
+      cls: `bunk-chip ${tone}`,
+      text: `${labSessions} lab${labSessions === 1 ? '' : 's'} (${stats.semesterBunksLeft}h) bunkable`
+    };
+  }
+  const nowSuffix =
+    stats.conducted > 0 && stats.safeBunksNow > 0 ? ` · ${stats.safeBunksNow} safe now` : '';
+  return {
+    cls: `bunk-chip ${tone}`,
+    text: `${stats.semesterBunksLeft} hr${stats.semesterBunksLeft === 1 ? '' : 's'} bunkable${nowSuffix}`
+  };
+}
+
 function renderCoursesView(schedule) {
+  const prefs = store.getState();
+  const attState = attendanceStore.getState();
+  const overall = computeOverallAttendance(schedule, appState.calendar, attState, prefs.labBatch);
   const weeklyHours = computeWeeklyHours(schedule);
   const sortedCodes = Object.keys(schedule.courses).sort();
+
+  const overallPctText = overall.overallPct === null ? '—' : `${overall.overallPct.toFixed(1)}%`;
+  const overallSub =
+    overall.totalConducted > 0
+      ? `${overall.totalAttended} / ${overall.totalConducted} hrs attended · ${overall.totalAbsent} missed`
+      : 'Mark classes on Today to start tracking live %';
+  const bandPillCls = `att-band-pill att-band-pill--${overall.band.tone}`;
+  const bandText =
+    overall.overallPct === null
+      ? `Target ≥ ${overall.targetPct}%`
+      : overall.band.min > 0
+        ? `${overall.band.shortLabel} · ≥${overall.band.min}%`
+        : `${overall.band.shortLabel} · <60%`;
+
+  const summaryHtml = `
+    <section class="att-summary-card" aria-label="Overall SASTRA attendance summary">
+      <div class="att-summary-top">
+        <div>
+          <div class="att-big-pct mono">${escapeHtml(overallPctText)}</div>
+          <div class="att-summary-sub">${escapeHtml(overallSub)}</div>
+        </div>
+        <div class="att-summary-right">
+          <span class="${bandPillCls}">${escapeHtml(bandText)}</span>
+          <button type="button" class="att-policy-btn" data-action="open-policy">
+            ${icon('shield', 12)}
+            <span>SASTRA Policy</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="att-summary-kpis">
+        <div class="att-kpi-mini">
+          <span class="att-kpi-mini-val mono">${overall.totalBunksLeft} hr</span>
+          <span class="att-kpi-mini-lbl">Sem Bunks Left</span>
+        </div>
+        <div class="att-kpi-mini">
+          <span class="att-kpi-mini-val mono">${overall.coursesAtRisk}</span>
+          <span class="att-kpi-mini-lbl">Below ${overall.targetPct}%</span>
+        </div>
+        <div class="att-kpi-mini">
+          <span class="att-kpi-mini-val mono">${overall.totalSemesterHours} hr</span>
+          <span class="att-kpi-mini-lbl">Even Sem Total</span>
+        </div>
+      </div>
+
+      <div class="segmented att-target-row" role="group" aria-label="Attendance target threshold">
+        <button type="button" class="segmented-btn" data-action="set-att-target" data-target="75" aria-pressed="${
+          overall.targetPct === 75
+        }">75% SASTRA Min</button>
+        <button type="button" class="segmented-btn" data-action="set-att-target" data-target="80" aria-pressed="${
+          overall.targetPct === 80
+        }">80% Safe Buffer</button>
+      </div>
+    </section>
+  `;
 
   const cardsHtml = sortedCodes
     .map((code) => {
       const course = schedule.courses[code];
+      const stats = overall.perCourse[code];
       const hrs = weeklyHours[code] || 0;
       const hrsLabel = Number.isInteger(hrs) ? `${hrs} hr / wk` : `${hrs.toFixed(1)} hr / wk`;
       const days = appState.courseDaysMap.get(code) || [];
       const railVar = getCourseRailVar(code);
+
+      const pctVal = stats.pct === null ? 0 : Math.max(0, Math.min(100, stats.pct));
+      const pctLabel = stats.pct === null ? 'Not marked yet' : `${stats.pct.toFixed(1)}%`;
+      const countsLabel =
+        stats.conducted > 0
+          ? `${stats.attended}/${stats.conducted} hr · ${stats.semesterTotal} sem`
+          : `0/${stats.semesterTotal} sem hrs`;
+
+      const barTone =
+        stats.pct === null
+          ? ''
+          : stats.pct < 65
+            ? 'att-bar-fill--danger'
+            : stats.pct < stats.targetPct
+              ? 'att-bar-fill--warn'
+              : '';
+      const bunkPill = formatCourseBunkPill(stats);
 
       return `
         <article class="course-card" style="--rail-color:${railVar}">
@@ -1034,12 +1287,36 @@ function renderCoursesView(schedule) {
             <span class="class-faculty">${icon('user', 14)} ${escapeHtml(course.faculty)}</span>
             ${renderVenuePillHtml(course)}
           </div>
+          <div class="course-att-block">
+            <div class="course-att-head">
+              <span class="course-att-pct mono">${escapeHtml(pctLabel)}</span>
+              <span class="course-att-counts mono">${escapeHtml(countsLabel)}</span>
+            </div>
+            <div class="att-bar-wrap" role="progressbar" aria-label="${escapeHtml(
+              course.title
+            )} attendance" aria-valuenow="${Math.round(pctVal)}" aria-valuemin="0" aria-valuemax="100">
+              <div class="att-bar-fill ${barTone}" style="width:${pctVal.toFixed(1)}%"></div>
+              <span class="att-bar-threshold" style="left:${stats.targetPct}%" aria-hidden="true"></span>
+            </div>
+            <div class="course-bunks-row">
+              <span class="${bunkPill.cls} mono">${escapeHtml(bunkPill.text)}</span>
+              <button
+                type="button"
+                class="course-att-edit-btn"
+                data-action="open-course-att"
+                data-course="${escapeHtml(code)}"
+              >
+                <span>Details</span>
+                ${icon('chevronRight', 12)}
+              </button>
+            </div>
+          </div>
         </article>
       `;
     })
     .join('');
 
-  viewEl.innerHTML = `<div class="courses-list">${cardsHtml}</div>`;
+  viewEl.innerHTML = `${summaryHtml}<div class="courses-list">${cardsHtml}</div>`;
 }
 
 /* ==========================================================================
@@ -1096,6 +1373,8 @@ function openSheet(sheetConfig) {
 
 function closeSheet() {
   appState.sheet = null;
+  appState.resetConfirm = false;
+  appState.backupMessage = '';
   sheetBackdropEl.classList.remove('is-open');
   sheetBackdropEl.setAttribute('aria-hidden', 'true');
   sheetDialogEl.classList.remove('is-open');
@@ -1105,6 +1384,7 @@ function closeSheet() {
 function renderSheet() {
   if (!appState.sheet || !appState.schedule) return;
   const prefs = store.getState();
+  const attState = attendanceStore.getState();
   const clock = getClockNow(appState.schedule.meta.timezone, prefs.previewMinutes);
   const resolvedTheme = getResolvedTheme();
   const atmo = computeAtmosphere(clock.minutes, resolvedTheme);
@@ -1118,6 +1398,7 @@ function renderSheet() {
     ];
 
     const sliderValue = prefs.previewMinutes !== null ? prefs.previewMinutes : clock.minutes;
+    const loggedSessions = Object.keys(attState.records || {}).length;
 
     sheetDialogEl.innerHTML = `
       <div class="sheet-grab" aria-hidden="true"></div>
@@ -1165,6 +1446,35 @@ function renderSheet() {
           }">Mon: Microwave / Thu: FPGA</button>
         </div>
         <p class="sheet-helper">Filters the split lab sessions on Monday and Thursday (1:00–3:00 PM).</p>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">
+          <span>Attendance Backup</span>
+          <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${loggedSessions} logged</span>
+        </div>
+        <div class="btn-row" style="margin-top:0">
+          <button type="button" class="btn-secondary" style="flex:1" data-action="export-att">
+            ${icon('download', 15)}
+            <span>Export JSON</span>
+          </button>
+          <button type="button" class="btn-secondary" style="flex:1" data-action="trigger-import-att">
+            ${icon('upload', 15)}
+            <span>Import</span>
+          </button>
+          <input type="file" id="att-import-file" class="sr-file-input" accept="application/json,.json">
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn-secondary btn-full" data-action="reset-att">
+            ${icon('trash', 15)}
+            <span>${appState.resetConfirm ? 'Tap again to confirm reset' : 'Reset Attendance Data'}</span>
+          </button>
+        </div>
+        ${
+          appState.backupMessage
+            ? `<p class="att-backup-note">${escapeHtml(appState.backupMessage)}</p>`
+            : '<p class="sheet-helper">Saved automatically on this device. Export a JSON copy anytime.</p>'
+        }
       </div>
 
       <div class="sheet-section">
@@ -1223,6 +1533,196 @@ function renderSheet() {
           <span>Section ${escapeHtml(appState.schedule.meta.section)} · 12h IST</span>
           <span>${escapeHtml(appState.swStatus)}</span>
         </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (appState.sheet.type === 'policy') {
+    const bandsHtml = SASTRA_POLICY.bands
+      .map(
+        (b) => `
+        <div class="policy-band-item">
+          <span class="policy-band-range mono" style="color:${
+            b.tone === 'live'
+              ? 'var(--status-live)'
+              : b.tone === 'warn'
+                ? 'var(--status-warn)'
+                : 'var(--cal-cia)'
+          }">${escapeHtml(b.range)}</span>
+          <span class="policy-band-desc">${escapeHtml(b.label)}</span>
+        </div>
+      `
+      )
+      .join('');
+
+    sheetDialogEl.innerHTML = `
+      <div class="sheet-grab" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="sheet-title">SASTRA Attendance Policy</h2>
+        <button type="button" class="sheet-close" data-action="close-sheet" aria-label="Close policy">
+          ${icon('close', 18)}
+        </button>
+      </div>
+      <div class="sheet-section">
+        <p class="sheet-helper" style="margin-top:0;margin-bottom:12px">
+          Official SASTRA Deemed University circular effective ${escapeHtml(
+            SASTRA_POLICY.effectiveDate
+          )} (minimum revised from 80% to 75% per course).
+        </p>
+        <div class="policy-band-list">${bandsHtml}</div>
+        <p class="sheet-helper" style="margin-top:12px">
+          Bunks left are calculated per course against all 75 Even Sem 2027 working days (including working Saturdays), minus any classes marked Off.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  if (appState.sheet.type === 'course-att') {
+    const code = appState.sheet.code;
+    const course = appState.schedule.courses[code];
+    if (!course) return;
+    const stats = computeCourseAttendance(
+      code,
+      appState.schedule,
+      appState.calendar,
+      attState,
+      prefs.labBatch
+    );
+    const pctStr = stats.pct === null ? 'Not marked' : `${stats.pct.toFixed(1)}%`;
+    const bunks75Text = stats.isLab
+      ? `${Math.max(0, Math.floor(stats.semesterBunksLeft75 / 2))} labs (${Math.max(
+          0,
+          stats.semesterBunksLeft75
+        )} hr)`
+      : `${Math.max(0, stats.semesterBunksLeft75)} hr`;
+    const bunksTargetText = stats.isLab
+      ? `${Math.max(0, Math.floor(stats.semesterBunksLeft / 2))} labs (${Math.max(
+          0,
+          stats.semesterBunksLeft
+        )} hr)`
+      : `${Math.max(0, stats.semesterBunksLeft)} hr`;
+
+    const logsHtml =
+      stats.logs.length > 0
+        ? stats.logs
+            .map((log) => {
+              const statusLbl =
+                log.status === 'present' ? 'Present' : log.status === 'absent' ? 'Absent' : 'Off';
+              const statusColor =
+                log.status === 'present'
+                  ? 'var(--status-live)'
+                  : log.status === 'absent'
+                    ? 'var(--cal-cia)'
+                    : 'var(--text-tertiary)';
+              return `
+                <div class="att-log-item">
+                  <span class="mono">${escapeHtml(formatIsoDateShort(log.isoDate))} · ${log.hours}h</span>
+                  <span style="font-weight:650;color:${statusColor}">${statusLbl}</span>
+                  <button
+                    type="button"
+                    class="att-log-del"
+                    data-action="delete-att-log"
+                    data-key="${escapeHtml(log.key)}"
+                    aria-label="Remove attendance record for ${escapeHtml(log.isoDate)}"
+                  >
+                    ${icon('trash', 14)}
+                  </button>
+                </div>
+              `;
+            })
+            .join('')
+        : '<p class="sheet-helper" style="margin-top:0">No sessions marked yet. Use Present / Absent / Off on the Today tab.</p>';
+
+    sheetDialogEl.innerHTML = `
+      <div class="sheet-grab" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="sheet-title">${escapeHtml(course.shortTitle)} · ${escapeHtml(code)}</h2>
+        <button type="button" class="sheet-close" data-action="close-sheet" aria-label="Close course attendance">
+          ${icon('close', 18)}
+        </button>
+      </div>
+
+      <div class="sheet-section">
+        <div class="detail-rows">
+          <div class="detail-row">
+            <span class="detail-key">Current Attendance</span>
+            <span class="detail-val mono">${escapeHtml(pctStr)} (${stats.attended}/${stats.conducted} hr)</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-key">SASTRA Band</span>
+            <span class="detail-val">${escapeHtml(stats.band.label)}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-key">Even Sem Total</span>
+            <span class="detail-val mono">${stats.semesterTotal} hr${
+      stats.cancelled > 0 ? ` (${stats.cancelled}h off)` : ''
+    }</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-key">Bunks Left (${stats.targetPct}% Target)</span>
+            <span class="detail-val mono">${escapeHtml(bunksTargetText)}</span>
+          </div>
+          ${
+            stats.targetPct !== 75
+              ? `<div class="detail-row">
+                  <span class="detail-key">Bunks Left (75% Min)</span>
+                  <span class="detail-val mono">${escapeHtml(bunks75Text)}</span>
+                </div>`
+              : ''
+          }
+          <div class="detail-row">
+            <span class="detail-key">Max Possible Final %</span>
+            <span class="detail-val mono">${stats.maxPossiblePct.toFixed(1)}%</span>
+          </div>
+        </div>
+      </div>
+
+      <form id="baseline-form" data-course="${escapeHtml(code)}">
+        <div class="sheet-section">
+          <div class="sheet-label">
+            <span>Prior / ERP Adjustment (Optional)</span>
+          </div>
+          <div class="baseline-grid">
+            <label class="baseline-field">
+              <span>Prior Attended (hrs)</span>
+              <input
+                type="number"
+                min="0"
+                max="300"
+                id="baseline-attended"
+                class="text-input mono"
+                value="${stats.baseline.attended}"
+              >
+            </label>
+            <label class="baseline-field">
+              <span>Prior Conducted (hrs)</span>
+              <input
+                type="number"
+                min="0"
+                max="300"
+                id="baseline-conducted"
+                class="text-input mono"
+                value="${stats.baseline.conducted}"
+              >
+            </label>
+          </div>
+          <p class="sheet-helper">Use this if you started mid-semester to match SASTRA ERP counts.</p>
+          <div class="btn-row">
+            <button type="submit" class="btn-primary">Save Adjustment</button>
+          </div>
+        </div>
+      </form>
+
+      <div class="sheet-section">
+        <div class="sheet-label">
+          <span>Marked Sessions</span>
+          <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${
+            stats.logs.length
+          }</span>
+        </div>
+        <div class="att-log-list">${logsHtml}</div>
       </div>
     `;
     return;
@@ -1398,10 +1898,14 @@ function renderSheet() {
     const jumpBtnHtml = jumpDayKey
       ? `
         <div class="btn-row">
-          <button type="button" class="btn-primary" data-action="jump-day-from-sheet" data-day="${escapeHtml(
-            jumpDayKey
-          )}">
-            <span>View ${escapeHtml(getDayLabel(jumpDayKey))} Classes</span>
+          <button
+            type="button"
+            class="btn-primary"
+            data-action="jump-day-from-sheet"
+            data-day="${escapeHtml(jumpDayKey)}"
+            data-iso="${escapeHtml(iso)}"
+          >
+            <span>Open ${escapeHtml(formatIsoDateShort(iso))} (${escapeHtml(getDayLabel(jumpDayKey))})</span>
             ${icon('arrowRight', 15)}
           </button>
         </div>
@@ -1439,6 +1943,10 @@ function renderApp() {
   const prefs = store.getState();
   const clock = getClockNow(appState.schedule.meta.timezone, prefs.previewMinutes);
   appState.lastLiveMinuteKey = `${clock.dayKey}:${clock.minutes}`;
+
+  if (!appState.selectedDate) {
+    appState.selectedDate = clock.isoDate;
+  }
 
   if (!appState.selectedDay) {
     const calDay = getCalendarDay(appState.calendar, clock.isoDate);
@@ -1498,6 +2006,16 @@ function scheduleNextMinuteTick() {
    Event Delegation
    ========================================================================== */
 
+function resolveWeekdayForIso(isoDate) {
+  const calDay = getCalendarDay(appState.calendar, isoDate);
+  if (calDay && calDay.follows && WEEKDAYS.includes(calDay.follows)) {
+    return calDay.follows;
+  }
+  const dow = new Date(`${isoDate}T00:00:00Z`).getUTCDay();
+  if (dow >= 1 && dow <= 5) return WEEKDAYS[dow - 1];
+  return appState.selectedDay || 'mon';
+}
+
 document.addEventListener('click', (event) => {
   const target = event.target.closest('[data-action]');
   if (!target) return;
@@ -1517,16 +2035,141 @@ document.addEventListener('click', (event) => {
   if (action === 'select-day' || action === 'jump-day') {
     const day = target.dataset.day;
     if (WEEKDAYS.includes(day)) {
+      const baseIso = appState.selectedDate || getClockNow(appState.schedule.meta.timezone).isoDate;
       appState.selectedDay = day;
+      appState.selectedDate = getWeekdayIsoInWeek(baseIso, day);
       renderApp();
     }
     return;
   }
 
+  if (action === 'step-date') {
+    const delta = Number(target.dataset.delta);
+    if (delta === -1 || delta === 1) {
+      const curIso = appState.selectedDate || getClockNow(appState.schedule.meta.timezone).isoDate;
+      const nextIso = shiftIsoDate(curIso, delta);
+      appState.selectedDate = nextIso;
+      appState.selectedDay = resolveWeekdayForIso(nextIso);
+      renderApp();
+    }
+    return;
+  }
+
+  if (action === 'reset-date-today') {
+    const clock = getClockNow(appState.schedule.meta.timezone, store.getState().previewMinutes);
+    appState.selectedDate = clock.isoDate;
+    appState.selectedDay = resolveWeekdayForIso(clock.isoDate);
+    renderApp();
+    return;
+  }
+
+  if (action === 'mark-att') {
+    const { iso, course, slots, hours, status } = target.dataset;
+    if (iso && SAFE_ISO_RE.test(iso) && course && SAFE_CODE_RE.test(course) && slots && status) {
+      attendanceStore.toggleMark(iso, course, slots, status, Number(hours) || 1);
+    }
+    return;
+  }
+
+  if (action === 'mark-all-present') {
+    const { iso, day } = target.dataset;
+    if (iso && SAFE_ISO_RE.test(iso) && WEEKDAYS.includes(day)) {
+      const { classes } = buildDayTimeline(appState.schedule, day, store.getState().labBatch);
+      const entries = [];
+      for (const block of classes) {
+        const hrs = block.slotIds.length;
+        // Skip ambiguous dual-lab entries unless batch selected, or mark primary course(s)
+        if (block.isSplitLab) {
+          continue;
+        }
+        entries.push({
+          isoDate: iso,
+          courseCode: block.courses[0],
+          slotIds: block.slotIds,
+          status: 'present',
+          hours: hrs
+        });
+      }
+      attendanceStore.markMany(entries);
+    }
+    return;
+  }
+
+  if (action === 'set-att-target') {
+    const targetPct = Number(target.dataset.target);
+    if (targetPct === 75 || targetPct === 80) {
+      attendanceStore.setTargetPct(targetPct);
+    }
+    return;
+  }
+
+  if (action === 'open-policy') {
+    openSheet({ type: 'policy' });
+    return;
+  }
+
+  if (action === 'open-course-att') {
+    const code = target.dataset.course;
+    if (code && SAFE_CODE_RE.test(code)) {
+      openSheet({ type: 'course-att', code });
+    }
+    return;
+  }
+
+  if (action === 'delete-att-log') {
+    const key = target.dataset.key;
+    if (key) {
+      attendanceStore.deleteRecordByKey(key);
+      if (appState.sheet && appState.sheet.type === 'course-att') {
+        renderSheet();
+      }
+    }
+    return;
+  }
+
+  if (action === 'export-att') {
+    const json = attendanceStore.exportJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `timetable-attendance-even2027.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    appState.backupMessage = 'Backup downloaded (timetable-attendance-even2027.json).';
+    renderSheet();
+    return;
+  }
+
+  if (action === 'trigger-import-att') {
+    const fileInput = document.getElementById('att-import-file');
+    if (fileInput) fileInput.click();
+    return;
+  }
+
+  if (action === 'reset-att') {
+    if (!appState.resetConfirm) {
+      appState.resetConfirm = true;
+      renderSheet();
+      return;
+    }
+    attendanceStore.resetAll();
+    appState.resetConfirm = false;
+    appState.backupMessage = 'All attendance records cleared.';
+    renderSheet();
+    return;
+  }
+
   if (action === 'jump-day-from-sheet') {
     const day = target.dataset.day;
+    const iso = target.dataset.iso;
     if (WEEKDAYS.includes(day)) {
       appState.selectedDay = day;
+      if (iso && SAFE_ISO_RE.test(iso)) {
+        appState.selectedDate = iso;
+      }
       appState.activeTab = 'today';
       closeSheet();
       renderApp();
@@ -1653,6 +2296,23 @@ sheetDialogEl.addEventListener('change', (event) => {
   if (event.target && event.target.id === 'time-preview-slider') {
     const mins = Number(event.target.value);
     store.setPreviewMinutes(mins, { persist: true });
+    return;
+  }
+  if (event.target && event.target.id === 'att-import-file') {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    file
+      .text()
+      .then((txt) => {
+        const imported = attendanceStore.importJson(txt);
+        const count = Object.keys(imported.records).length;
+        appState.backupMessage = `Restored ${count} session${count === 1 ? '' : 's'} successfully.`;
+        renderSheet();
+      })
+      .catch(() => {
+        appState.backupMessage = 'Invalid backup file. Choose an exported JSON file.';
+        renderSheet();
+      });
   }
 });
 
@@ -1664,6 +2324,17 @@ sheetDialogEl.addEventListener('submit', (event) => {
     if (code && input) {
       store.setCustomVenue(code, input.value);
       closeSheet();
+    }
+    return;
+  }
+  if (event.target && event.target.id === 'baseline-form') {
+    event.preventDefault();
+    const code = event.target.dataset.course;
+    const attInput = document.getElementById('baseline-attended');
+    const condInput = document.getElementById('baseline-conducted');
+    if (code && attInput && condInput) {
+      attendanceStore.setBaseline(code, attInput.value, condInput.value);
+      renderSheet();
     }
   }
 });
@@ -1686,6 +2357,10 @@ mediaDark.addEventListener('change', () => {
 });
 
 store.subscribe(() => {
+  renderApp();
+});
+
+attendanceStore.subscribe(() => {
   renderApp();
 });
 

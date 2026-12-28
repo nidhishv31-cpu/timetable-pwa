@@ -1723,6 +1723,463 @@ input:focus-visible {
 }
 
 /* ==========================================================================
+   Attendance Marking (Today) & SASTRA Bunks Tracker (Courses)
+   ========================================================================== */
+
+.att-day-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.att-date-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.att-step-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.att-step-btn:active {
+  transform: scale(0.93);
+}
+
+.att-date-label {
+  font-size: var(--text-xs);
+  font-weight: 650;
+  color: var(--text-primary);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.att-day-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.att-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.att-mini-btn:active {
+  transform: scale(0.95);
+}
+
+.att-mini-btn--live {
+  background: var(--status-live-soft);
+  border-color: transparent;
+  color: var(--status-live);
+}
+
+/* Per-Class 1-Tap Attendance Row inside Today Class Cards */
+.att-mark-row {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.att-mark-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.att-mark-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.att-mark-btn:active {
+  transform: scale(0.95);
+}
+
+.att-mark-btn--present[aria-pressed="true"] {
+  background: var(--status-live);
+  border-color: var(--status-live);
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .att-mark-btn--present[aria-pressed="true"] {
+  color: #050506;
+}
+
+.att-mark-btn--absent[aria-pressed="true"] {
+  background: var(--cal-cia);
+  border-color: var(--cal-cia);
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .att-mark-btn--absent[aria-pressed="true"] {
+  color: #050506;
+}
+
+.att-mark-btn--cancelled[aria-pressed="true"] {
+  background: var(--text-secondary);
+  border-color: var(--text-secondary);
+  color: var(--text-inverse);
+}
+
+.att-inline-meta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.att-inline-meta--warn {
+  color: var(--status-warn);
+}
+
+.att-inline-meta--danger {
+  color: var(--cal-cia);
+}
+
+/* Overall Attendance Dashboard Card (Courses Tab) */
+.att-summary-card {
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: var(--space-4);
+}
+
+[data-theme="dark"] .att-summary-card,
+[data-theme="dark"] .att-day-bar {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.att-summary-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.att-big-pct {
+  font-size: 2rem;
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+}
+
+.att-summary-sub {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.att-summary-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.att-band-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.att-band-pill--live {
+  background: var(--status-live-soft);
+  color: var(--status-live);
+}
+
+.att-band-pill--warn {
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.att-band-pill--danger {
+  background: var(--cal-cia-soft);
+  color: var(--cal-cia);
+}
+
+.att-policy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.att-summary-kpis {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.att-kpi-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.att-kpi-mini-val {
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.att-kpi-mini-lbl {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+
+.att-target-row {
+  margin-top: var(--space-3);
+}
+
+/* Course Card Attendance Progress & Bunks Row */
+.course-att-block {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.course-att-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: 6px;
+}
+
+.course-att-pct {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.course-att-counts {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.att-bar-wrap {
+  position: relative;
+  height: 6px;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--track-bg);
+  overflow: visible;
+}
+
+.att-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--status-live);
+  transition: width 240ms var(--ease-out);
+}
+
+.att-bar-fill--warn {
+  background: var(--status-warn);
+}
+
+.att-bar-fill--danger {
+  background: var(--cal-cia);
+}
+
+.att-bar-threshold {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--text-primary);
+  opacity: 0.55;
+}
+
+.course-bunks-row {
+  margin-top: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.bunk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 650;
+  background: var(--status-live-soft);
+  color: var(--status-live);
+}
+
+.bunk-chip--warn {
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.bunk-chip--danger {
+  background: var(--cal-cia-soft);
+  color: var(--cal-cia);
+}
+
+.course-att-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+/* SASTRA Policy & Course Attendance Detail Sheet */
+.policy-band-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.policy-band-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.policy-band-range {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.policy-band-desc {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  text-align: right;
+  line-height: 1.35;
+}
+
+.baseline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.baseline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.att-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.att-log-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-subtle);
+  font-size: var(--text-xs);
+}
+
+.att-log-del {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+.att-backup-note {
+  margin: 6px 0 0;
+  font-size: var(--text-xs);
+  color: var(--status-live);
+}
+
+.sr-file-input {
+  display: none;
+}
+
+/* ==========================================================================
    Reduced Motion Respect
    ========================================================================== */
 

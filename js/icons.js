@@ -89,6 +89,27 @@ export function icon(name, size = 20, className = '') {
     `,
     chevronRight: `
       <polyline points="9 6 15 12 9 18"/>
+    `,
+    minus: `
+      <line x1="6" y1="12" x2="18" y2="12"/>
+    `,
+    shield: `
+      <path d="M12 3.5L5.5 6.2v5.4c0 4.4 2.8 7.8 6.5 9 3.7-1.2 6.5-4.6 6.5-9V6.2L12 3.5Z"/>
+    `,
+    download: `
+      <path d="M12 4.5v10"/>
+      <polyline points="8.5 11.5 12 15 15.5 11.5"/>
+      <path d="M5 18.5h14"/>
+    `,
+    upload: `
+      <path d="M12 15.5v-10"/>
+      <polyline points="8.5 8.5 12 5 15.5 8.5"/>
+      <path d="M5 18.5h14"/>
+    `,
+    trash: `
+      <polyline points="4.5 7 19.5 7"/>
+      <path d="M9.5 7V4.5h5V7"/>
+      <path d="M6.5 7l1 12.5h9l1-12.5"/>
     `
   };
 
