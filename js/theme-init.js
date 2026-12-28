@@ -15,11 +15,17 @@
           ? 'dark'
           : 'light';
     document.documentElement.setAttribute('data-theme', resolved);
+    var tint =
+      prefs && (prefs.glassTint === 'indigo' || prefs.glassTint === 'mist')
+        ? prefs.glassTint
+        : 'slate';
+    document.documentElement.setAttribute('data-glass-tint', tint);
     var meta = document.getElementById('meta-theme-color');
     if (meta) {
+      var glassColor = tint === 'indigo' ? '#252A4A' : tint === 'mist' ? '#3B424B' : '#324354';
       meta.setAttribute(
         'content',
-        resolved === 'glass' ? '#324354' : resolved === 'dark' ? '#101012' : '#FFF0E3'
+        resolved === 'glass' ? glassColor : resolved === 'dark' ? '#101012' : '#FFF0E3'
       );
     }
   } catch (e) {

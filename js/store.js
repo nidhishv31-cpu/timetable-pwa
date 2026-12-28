@@ -7,6 +7,7 @@
 const STORAGE_KEY = 'timetable.sectionE.v1';
 const LEGACY_STORAGE_KEY = 'timetable.sectionA.v1';
 const VALID_THEMES = ['auto', 'light', 'dark', 'glass'];
+const VALID_GLASS_TINTS = ['slate', 'indigo', 'mist'];
 const VALID_LAB_BATCHES = ['both', 'mon-fpga', 'mon-mw'];
 const MAX_VENUE_LENGTH = 48;
 const SAFE_COURSE_CODE_RE = /^[A-Z0-9]{2,16}$/;
@@ -15,6 +16,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const DEFAULT_PREFS = Object.freeze({
   theme: 'auto',          // 'auto' | 'light' | 'dark' | 'glass'
+  glassTint: 'slate',     // 'slate' | 'indigo' | 'mist'
   labBatch: 'both',       // 'both' | 'mon-fpga' | 'mon-mw'
   customVenues: {},       // { [courseCode]: string }
   previewMinutes: null    // null (live) | 0..1439
@@ -61,6 +63,7 @@ function safeRead() {
     }
     return {
       theme: VALID_THEMES.includes(parsed.theme) ? parsed.theme : 'auto',
+      glassTint: VALID_GLASS_TINTS.includes(parsed.glassTint) ? parsed.glassTint : 'slate',
       labBatch: VALID_LAB_BATCHES.includes(parsed.labBatch) ? parsed.labBatch : 'both',
       customVenues: sanitizeCustomVenues(parsed.customVenues),
       previewMinutes:
@@ -106,6 +109,14 @@ export function createStore() {
       if (!VALID_THEMES.includes(theme)) return;
       if (state.theme === theme) return;
       state = { ...state, theme };
+      safeWrite(state);
+      notify();
+    },
+
+    setGlassTint(tint) {
+      if (!VALID_GLASS_TINTS.includes(tint)) return;
+      if (state.glassTint === tint) return;
+      state = { ...state, glassTint: tint };
       safeWrite(state);
       notify();
     },

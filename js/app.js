@@ -7,15 +7,20 @@
    ========================================================================== */
 
 import { createStore } from './store.js';
+import { buildSemesterIcs } from './ics-export.js';
 import {
   SASTRA_POLICY,
   SEMESTER_START_ISO,
   computeCourseAttendance,
   computeOverallAttendance,
   createAttendanceStore,
+  getDayAttendanceStatus,
+  getNextCiaCountdown,
+  getUnmarkedWorkingDays,
   getWeekdayIsoInWeek,
   isAttendanceDateAllowed,
-  shiftIsoDate
+  shiftIsoDate,
+  simulateCourseAttendance
 } from './attendance.js';
 import {
   WEEKDAYS,
@@ -62,6 +67,10 @@ const appState = {
   calendarMonth: null,        // 'YYYY-MM'
   calendarFilter: 'all',      // 'all' | 'cia' | 'holiday' | 'event' | 'sat'
   sheet: null,                // null | settings | venue | detail | cal-day | policy | course-att
+  simSkip: 0,                 // What-If simulator skipped hrs
+  simAttend: 0,               // What-If simulator extra attended hrs
+  waitingSw: null,            // Waiting service worker for 1-tap refresh toast
+  toastTimerId: null,
   resetConfirm: false,
   backupMessage: '',
   swStatus: 'Checking offline cache…',
@@ -140,8 +149,12 @@ function precomputeCourseDays(schedule) {
 
 function applyThemeAndAtmosphere(clock) {
   const resolved = getResolvedTheme();
+  const glassTint = store.getState().glassTint || 'slate';
   if (document.documentElement.getAttribute('data-theme') !== resolved) {
     document.documentElement.setAttribute('data-theme', resolved);
+  }
+  if (document.documentElement.getAttribute('data-glass-tint') !== glassTint) {
+    document.documentElement.setAttribute('data-glass-tint', glassTint);
   }
 
   const atmo = computeAtmosphere(clock.minutes, resolved);
@@ -149,8 +162,16 @@ function applyThemeAndAtmosphere(clock) {
   root.setProperty('--hero-grad-start', atmo.startColor);
   root.setProperty('--hero-grad-end', atmo.endColor);
 
-  if (metaThemeEl && metaThemeEl.getAttribute('content') !== atmo.startColor) {
-    metaThemeEl.setAttribute('content', atmo.startColor);
+  const metaColor =
+    resolved === 'glass'
+      ? glassTint === 'indigo'
+        ? '#252A4A'
+        : glassTint === 'mist'
+          ? '#3B424B'
+          : atmo.startColor
+      : atmo.startColor;
+  if (metaThemeEl && metaThemeEl.getAttribute('content') !== metaColor) {
+    metaThemeEl.setAttribute('content', metaColor);
   }
 
   return { resolved, atmo };
@@ -228,6 +249,16 @@ function renderTodayCalendarStrip(clock, status) {
           formatIsoDateShort(next.iso)
         )}</span>`
       );
+    }
+  }
+
+  if (appState.calendar) {
+    const cia = getNextCiaCountdown(appState.calendar, clock.isoDate);
+    if (cia) {
+      const ciaText = cia.isOngoing
+        ? `${cia.label} ongoing`
+        : `${cia.label} in ${cia.daysAway}d`;
+      chips.push(`<span class="status-cal-chip status-cal-chip--cia mono">${escapeHtml(ciaText)}</span>`);
     }
   }
 
@@ -591,6 +622,11 @@ function renderClassCardHtml(schedule, block, isViewingToday, clock, activeIsoDa
           </span>
           <span class="class-code mono">Split Lab</span>
         </div>
+        <div class="quick-batch-bar" role="group" aria-label="Quick select lab batch">
+          <span class="quick-batch-lbl">Your batch:</span>
+          <button type="button" class="quick-batch-btn" data-action="quick-set-lab" data-value="mon-fpga">Mon FPGA · Thu MW</button>
+          <button type="button" class="quick-batch-btn" data-action="quick-set-lab" data-value="mon-mw">Mon MW · Thu FPGA</button>
+        </div>
         <div class="split-lab-list">${labRows}</div>
         ${activeFooterHtml}
       </article>
@@ -643,6 +679,7 @@ function renderTodayView(schedule, clock) {
   const isViewingToday = Boolean(liveTodayKey && activeIsoDate === clock.isoDate && dayKey === liveTodayKey);
 
   const { items, classes } = buildDayTimeline(schedule, dayKey, prefs.labBatch);
+  const unmarkedDays = getUnmarkedWorkingDays(appState.calendar, attState, clock.isoDate);
 
   const pillsHtml = schedule.days
     .map((d) => {
@@ -692,19 +729,74 @@ function renderTodayView(schedule, clock) {
   const canStepBack = activeIsoDate > SEMESTER_START_ISO;
   const showTodayJump = activeIsoDate !== clock.isoDate;
 
-  const primaryActionBtn = canMark
+  const workingSatBanner =
+    activeCalDay && activeCalDay.follows
+      ? `
+        <div class="smart-banner smart-banner--sat" role="status">
+          <span><strong>Working Saturday</strong> · Follows ${escapeHtml(getDayLabel(activeCalDay.follows))} timetable</span>
+        </div>
+      `
+      : '';
+
+  const unmarkedBanner =
+    unmarkedDays.length > 0
+      ? `
+        <button
+          type="button"
+          class="smart-banner smart-banner--unmarked"
+          data-action="jump-iso"
+          data-iso="${escapeHtml(unmarkedDays[0])}"
+        >
+          <span><strong>${unmarkedDays.length}</strong> unmarked working day${
+          unmarkedDays.length === 1 ? '' : 's'
+        } since Jan 4</span>
+          <span class="smart-banner-cta mono">Open ${escapeHtml(formatIsoDateShort(unmarkedDays[0]))} →</span>
+        </button>
+      `
+      : '';
+
+  const bulkActionsRow = canMark
     ? `
+      <div class="att-bulk-row" role="group" aria-label="Mark entire day">
         <button
           type="button"
           class="att-mini-btn att-mini-btn--live"
-          data-action="mark-all-present"
+          data-action="mark-day-bulk"
+          data-status="present"
           data-iso="${escapeHtml(activeIsoDate)}"
           data-day="${escapeHtml(dayKey)}"
         >
           ${icon('check', 13)}
           <span>All Present</span>
         </button>
-      `
+        <button
+          type="button"
+          class="att-mini-btn"
+          data-action="mark-day-bulk"
+          data-status="cancelled"
+          data-iso="${escapeHtml(activeIsoDate)}"
+          data-day="${escapeHtml(dayKey)}"
+        >
+          ${icon('ban', 12)}
+          <span>Day Off</span>
+        </button>
+        <button
+          type="button"
+          class="att-mini-btn att-mini-btn--danger"
+          data-action="mark-day-bulk"
+          data-status="absent"
+          data-iso="${escapeHtml(activeIsoDate)}"
+          data-day="${escapeHtml(dayKey)}"
+        >
+          ${icon('close', 12)}
+          <span>All Absent</span>
+        </button>
+      </div>
+    `
+    : '';
+
+  const primaryActionBtn = canMark
+    ? ''
     : `
         <button
           type="button"
@@ -747,13 +839,17 @@ function renderTodayView(schedule, clock) {
         ${primaryActionBtn}
       </div>
     </div>
+    ${bulkActionsRow}
+    ${workingSatBanner}
+    ${unmarkedBanner}
     <div class="timeline-head">
       <h2 class="timeline-day-title">${escapeHtml(getDayLabel(dayKey))}</h2>
       <span class="timeline-count mono">${escapeHtml(summaryStr)}</span>
     </div>
-    <div class="timeline-list">
+    <div class="timeline-list" data-swipe-surface="today">
       ${timelineHtml}
     </div>
+    <p class="swipe-hint">Swipe left or right to switch days</p>
   `;
 }
 
@@ -1004,6 +1100,8 @@ function renderCalendarView(calendar, clock) {
     .map((d) => `<div class="cal-dow-cell">${d}</div>`)
     .join('');
 
+  const attState = attendanceStore.getState();
+
   const dayCellsHtml = monthCells
     .map((cell) => {
       if (cell.kind === 'pad') {
@@ -1011,6 +1109,7 @@ function renderCalendarView(calendar, clock) {
       }
       const e = cell.entry;
       const isToday = cell.iso === clock.isoDate;
+      const attDotStatus = e && typeof e.wd === 'number' ? getDayAttendanceStatus(cell.iso, attState) : null;
       let cls = 'cal-day-btn';
       let tag = '';
       let hasDot = false;
@@ -1046,15 +1145,23 @@ function renderCalendarView(calendar, clock) {
 
       if (isToday) cls += ' cal-day-btn--today';
 
+      const dotHtml = attDotStatus
+        ? `<span class="cal-day-dot cal-day-dot--${attDotStatus}" aria-hidden="true"></span>`
+        : hasDot
+          ? '<span class="cal-day-dot" aria-hidden="true"></span>'
+          : '';
+
       return `
         <button
           type="button"
           class="${cls}"
           data-action="open-cal-day"
           data-iso="${escapeHtml(cell.iso)}"
-          aria-label="${escapeHtml(formatIsoDateFull(cell.iso))}${tag ? `, ${escapeHtml(tag)}` : ''}"
+          aria-label="${escapeHtml(formatIsoDateFull(cell.iso))}${tag ? `, ${escapeHtml(tag)}` : ''}${
+        attDotStatus ? `, attendance ${attDotStatus}` : ''
+      }"
         >
-          ${hasDot ? '<span class="cal-day-dot" aria-hidden="true"></span>' : ''}
+          ${dotHtml}
           <span class="cal-day-num mono">${cell.dayNum}</span>
           ${tag ? `<span class="cal-day-tag mono">${escapeHtml(tag)}</span>` : ''}
         </button>
@@ -1161,13 +1268,20 @@ function renderCalendarView(calendar, clock) {
         <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-holiday)"></span>Holiday</span>
         <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-fest)"></span>Fest</span>
         <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-event)"></span>Sat / Event</span>
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-exam)"></span>Exam</span>
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--status-live);border-radius:50%"></span>Attended</span>
+        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-cia);border-radius:50%"></span>Missed</span>
       </div>
     </section>
 
     <div class="timeline-head">
       <h2 class="timeline-day-title">Key Dates</h2>
-      <span class="timeline-count mono">${filteredHighlights.length} items</span>
+      <div class="cal-head-actions">
+        <span class="timeline-count mono">${filteredHighlights.length} items</span>
+        <button type="button" class="att-mini-btn" data-action="export-ics" aria-label="Export Even Sem 2027 calendar as ICS">
+          ${icon('download', 12)}
+          <span>.ics</span>
+        </button>
+      </div>
     </div>
 
     <div class="cal-filter-row" role="group" aria-label="Filter calendar events">
@@ -1245,6 +1359,22 @@ function renderCoursesView(schedule, clock) {
         ? `${overall.band.shortLabel} · ≥${overall.band.min}%`
         : `${overall.band.shortLabel} · <60%`;
 
+  const ciaCountdown = clock && appState.calendar ? getNextCiaCountdown(appState.calendar, clock.isoDate) : null;
+  const ciaPillHtml = ciaCountdown
+    ? `<span class="status-cal-chip status-cal-chip--cia mono">${escapeHtml(
+        ciaCountdown.isOngoing ? `${ciaCountdown.label} ongoing` : `${ciaCountdown.label} in ${ciaCountdown.daysAway}d`
+      )}</span>`
+    : '';
+  const unmarkedDays = clock ? getUnmarkedWorkingDays(appState.calendar, attState, clock.isoDate) : [];
+  const unmarkedCoursesBanner =
+    unmarkedDays.length > 0
+      ? `<button type="button" class="smart-banner smart-banner--unmarked" data-action="jump-iso" data-iso="${escapeHtml(
+          unmarkedDays[0]
+        )}"><span><strong>${unmarkedDays.length}</strong> unmarked working day${
+          unmarkedDays.length === 1 ? '' : 's'
+        }</span><span class="smart-banner-cta mono">Open ${escapeHtml(formatIsoDateShort(unmarkedDays[0]))} →</span></button>`
+      : '';
+
   const summaryHtml = `
     <section class="att-summary-card" aria-label="Overall SASTRA attendance summary">
       <div class="att-summary-top">
@@ -1254,6 +1384,7 @@ function renderCoursesView(schedule, clock) {
         </div>
         <div class="att-summary-right">
           <span class="${bandPillCls}">${escapeHtml(bandText)}</span>
+          ${ciaPillHtml}
           <button type="button" class="att-policy-btn" data-action="open-policy">
             ${icon('shield', 12)}
             <span>SASTRA Policy</span>
@@ -1285,6 +1416,7 @@ function renderCoursesView(schedule, clock) {
         }">80% Safe Buffer</button>
       </div>
     </section>
+    ${unmarkedCoursesBanner}
   `;
 
   const cardsHtml = sortedCodes
@@ -1295,6 +1427,21 @@ function renderCoursesView(schedule, clock) {
       const hrsLabel = Number.isInteger(hrs) ? `${hrs} hr / wk` : `${hrs.toFixed(1)} hr / wk`;
       const days = appState.courseDaysMap.get(code) || [];
       const railVar = getCourseRailVar(code);
+      const pendingTasks = ((attState.notes && attState.notes[code]) || []).filter((n) => !n.done).length;
+      const courseMarks = attState.marks && attState.marks[code];
+      const hasMarks = Boolean(
+        courseMarks &&
+          (courseMarks.cia1 !== null ||
+            courseMarks.cia2 !== null ||
+            courseMarks.cia3 !== null ||
+            courseMarks.internal !== null)
+      );
+      const extraMeta = [
+        pendingTasks > 0 ? `${pendingTasks} task${pendingTasks === 1 ? '' : 's'}` : '',
+        hasMarks ? 'Marks saved' : ''
+      ]
+        .filter(Boolean)
+        .join(' · ');
 
       const pctVal = stats.pct === null ? 0 : Math.max(0, Math.min(100, stats.pct));
       const pctLabel = stats.pct === null ? 'Not marked yet' : `${stats.pct.toFixed(1)}%`;
@@ -1322,7 +1469,7 @@ function renderCoursesView(schedule, clock) {
           <h2 class="class-title">${escapeHtml(course.title)}</h2>
           <div class="course-days-row">${escapeHtml(days.join(' · '))}${
         course.type === 'lab' ? ' · Split batch lab' : ''
-      }</div>
+      }${extraMeta ? ` · ${escapeHtml(extraMeta)}` : ''}</div>
           <div class="class-footer">
             <span class="class-faculty">${icon('user', 14)} ${escapeHtml(course.faculty)}</span>
             ${renderVenuePillHtml(course)}
@@ -1346,7 +1493,7 @@ function renderCoursesView(schedule, clock) {
                 data-action="open-course-att"
                 data-course="${escapeHtml(code)}"
               >
-                <span>Details</span>
+                <span>Plan &amp; Details</span>
                 ${icon('chevronRight', 12)}
               </button>
             </div>
@@ -1470,6 +1617,32 @@ function renderSheet() {
             prefs.theme === 'glass'
           }">Glass</button>
         </div>
+        ${
+          prefs.theme === 'glass'
+            ? `
+              <div class="glass-tint-row" role="group" aria-label="Glass tint variant">
+                <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="slate" aria-pressed="${
+                  (prefs.glassTint || 'slate') === 'slate'
+                }">
+                  <span class="glass-swatch glass-swatch--slate" aria-hidden="true"></span>
+                  <span>Slate</span>
+                </button>
+                <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="indigo" aria-pressed="${
+                  prefs.glassTint === 'indigo'
+                }">
+                  <span class="glass-swatch glass-swatch--indigo" aria-hidden="true"></span>
+                  <span>Indigo</span>
+                </button>
+                <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="mist" aria-pressed="${
+                  prefs.glassTint === 'mist'
+                }">
+                  <span class="glass-swatch glass-swatch--mist" aria-hidden="true"></span>
+                  <span>Mist</span>
+                </button>
+              </div>
+            `
+            : ''
+        }
       </div>
 
       <div class="sheet-section">
@@ -1493,7 +1666,7 @@ function renderSheet() {
 
       <div class="sheet-section">
         <div class="sheet-label">
-          <span>Attendance Backup</span>
+          <span>Backup &amp; Device Sync</span>
           <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${loggedSessions} logged</span>
         </div>
         <div class="btn-row" style="margin-top:0">
@@ -1508,6 +1681,16 @@ function renderSheet() {
           <input type="file" id="att-import-file" class="sr-file-input" accept="application/json,.json">
         </div>
         <div class="btn-row">
+          <button type="button" class="btn-secondary" style="flex:1" data-action="copy-sync-code">
+            ${icon('copy', 15)}
+            <span>Copy Sync Code</span>
+          </button>
+          <button type="button" class="btn-secondary" style="flex:1" data-action="paste-sync-code">
+            ${icon('upload', 15)}
+            <span>Paste Code</span>
+          </button>
+        </div>
+        <div class="btn-row">
           <button type="button" class="btn-secondary btn-full" data-action="reset-att">
             ${icon('trash', 15)}
             <span>${appState.resetConfirm ? 'Tap again to confirm reset' : 'Reset Attendance Data'}</span>
@@ -1516,7 +1699,7 @@ function renderSheet() {
         ${
           appState.backupMessage
             ? `<p class="att-backup-note">${escapeHtml(appState.backupMessage)}</p>`
-            : '<p class="sheet-helper">Saved automatically on this device. Export a JSON copy anytime.</p>'
+            : '<p class="sheet-helper">Saved on this device. Use Sync Code to move attendance, marks &amp; notes between phone and laptop.</p>'
         }
       </div>
 
@@ -1682,6 +1865,67 @@ function renderSheet() {
             .join('')
         : `<p class="sheet-helper" style="margin-top:0">${escapeHtml(emptyLogMsg)}</p>`;
 
+    const sim = simulateCourseAttendance(stats, appState.simSkip, appState.simAttend);
+    const simPctStr = sim.pct === null ? '—' : `${sim.pct.toFixed(1)}%`;
+    const simToneCls = sim.meetsTarget
+      ? 'att-band-pill att-band-pill--live'
+      : sim.pct < 65
+        ? 'att-band-pill att-band-pill--danger'
+        : 'att-band-pill att-band-pill--warn';
+    const marks = (attState.marks && attState.marks[code]) || {
+      cia1: '',
+      cia2: '',
+      cia3: '',
+      internal: ''
+    };
+    const marksList = [marks.cia1, marks.cia2, marks.cia3].filter(
+      (v) => typeof v === 'number' && Number.isFinite(v)
+    );
+    const bestTwoSum =
+      marksList.length >= 2
+        ? [...marksList].sort((a, b) => b - a).slice(0, 2).reduce((s, v) => s + v, 0)
+        : marksList.length === 1
+          ? marksList[0]
+          : null;
+    const totalInternal =
+      bestTwoSum !== null || (typeof marks.internal === 'number' && Number.isFinite(marks.internal))
+        ? (bestTwoSum || 0) + (typeof marks.internal === 'number' ? marks.internal : 0)
+        : null;
+    const notesList = (attState.notes && attState.notes[code]) || [];
+    const notesHtml =
+      notesList.length > 0
+        ? notesList
+            .map(
+              (n) => `
+              <div class="note-item ${n.done ? 'note-item--done' : ''}">
+                <button
+                  type="button"
+                  class="note-check-btn"
+                  data-action="toggle-note"
+                  data-course="${escapeHtml(code)}"
+                  data-id="${escapeHtml(n.id)}"
+                  aria-pressed="${n.done}"
+                  aria-label="Mark ${escapeHtml(n.text)} as ${n.done ? 'incomplete' : 'complete'}"
+                >
+                  ${n.done ? icon('check', 12) : ''}
+                </button>
+                <span class="note-text">${escapeHtml(n.text)}</span>
+                <button
+                  type="button"
+                  class="att-log-del"
+                  data-action="delete-note"
+                  data-course="${escapeHtml(code)}"
+                  data-id="${escapeHtml(n.id)}"
+                  aria-label="Delete task ${escapeHtml(n.text)}"
+                >
+                  ${icon('trash', 14)}
+                </button>
+              </div>
+            `
+            )
+            .join('')
+        : '<p class="sheet-helper" style="margin-top:0">No reminders yet (lab records, viva dates, assignments).</p>';
+
     sheetDialogEl.innerHTML = `
       <div class="sheet-grab" aria-hidden="true"></div>
       <div class="sheet-header">
@@ -1724,6 +1968,95 @@ function renderSheet() {
             <span class="detail-val mono">${stats.maxPossiblePct.toFixed(1)}%</span>
           </div>
         </div>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">
+          <span>What-If Bunk Simulator</span>
+          <span class="${simToneCls} mono">${escapeHtml(simPctStr)}</span>
+        </div>
+        <div class="sim-grid">
+          <div class="sim-stepper">
+            <span class="sim-lbl">Skip next</span>
+            <div class="sim-controls">
+              <button type="button" class="att-step-btn" data-action="sim-step" data-field="skip" data-delta="-1" aria-label="Decrease skipped hours">${icon('minus', 14)}</button>
+              <span class="sim-val mono">${appState.simSkip}h</span>
+              <button type="button" class="att-step-btn" data-action="sim-step" data-field="skip" data-delta="1" aria-label="Increase skipped hours">${icon('plus', 14)}</button>
+            </div>
+          </div>
+          <div class="sim-stepper">
+            <span class="sim-lbl">Attend next</span>
+            <div class="sim-controls">
+              <button type="button" class="att-step-btn" data-action="sim-step" data-field="attend" data-delta="-1" aria-label="Decrease attended hours">${icon('minus', 14)}</button>
+              <span class="sim-val mono">${appState.simAttend}h</span>
+              <button type="button" class="att-step-btn" data-action="sim-step" data-field="attend" data-delta="1" aria-label="Increase attended hours">${icon('plus', 14)}</button>
+            </div>
+          </div>
+        </div>
+        <div class="sim-foot">
+          <span class="sheet-helper" style="margin:0">${escapeHtml(
+            sim.conducted > 0
+              ? `Projected: ${sim.attended}/${sim.conducted} hr · ${sim.band.shortLabel}`
+              : 'Tap + to test skipping or attending classes'
+          )}</span>
+          ${
+            appState.simSkip > 0 || appState.simAttend > 0
+              ? '<button type="button" class="att-mini-btn" data-action="sim-reset">Reset</button>'
+              : ''
+          }
+        </div>
+      </div>
+
+      <form id="marks-form" data-course="${escapeHtml(code)}">
+        <div class="sheet-section">
+          <div class="sheet-label">
+            <span>CIA Marks Tracker</span>
+            <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${
+              totalInternal !== null ? `Sum ${totalInternal.toFixed(1)}` : 'Out of 50'
+            }</span>
+          </div>
+          <div class="marks-grid">
+            <label class="baseline-field">
+              <span>CIA 1</span>
+              <input type="number" step="0.5" min="0" max="50" id="mark-cia1" class="text-input mono" placeholder="—" value="${
+                marks.cia1 === null || marks.cia1 === '' ? '' : marks.cia1
+              }">
+            </label>
+            <label class="baseline-field">
+              <span>CIA 2</span>
+              <input type="number" step="0.5" min="0" max="50" id="mark-cia2" class="text-input mono" placeholder="—" value="${
+                marks.cia2 === null || marks.cia2 === '' ? '' : marks.cia2
+              }">
+            </label>
+            <label class="baseline-field">
+              <span>CIA 3</span>
+              <input type="number" step="0.5" min="0" max="50" id="mark-cia3" class="text-input mono" placeholder="—" value="${
+                marks.cia3 === null || marks.cia3 === '' ? '' : marks.cia3
+              }">
+            </label>
+            <label class="baseline-field">
+              <span>Internal</span>
+              <input type="number" step="0.5" min="0" max="50" id="mark-internal" class="text-input mono" placeholder="—" value="${
+                marks.internal === null || marks.internal === '' ? '' : marks.internal
+              }">
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="submit" class="btn-secondary btn-full">Save Marks</button>
+          </div>
+        </div>
+      </form>
+
+      <div class="sheet-section">
+        <div class="sheet-label">
+          <span>Quick Checklist</span>
+          <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${notesList.length}</span>
+        </div>
+        <form id="note-form" class="note-form" data-course="${escapeHtml(code)}">
+          <input type="text" id="note-input" class="text-input" maxlength="80" placeholder="e.g., Lab record due Fri" autocomplete="off">
+          <button type="submit" class="btn-secondary" style="flex-shrink:0;padding:0 14px">${icon('plus', 15)}</button>
+        </form>
+        <div class="note-list">${notesHtml}</div>
       </div>
 
       <form id="baseline-form" data-course="${escapeHtml(code)}">
@@ -2110,6 +2443,18 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  if (action === 'jump-iso') {
+    const iso = target.dataset.iso;
+    if (iso && SAFE_ISO_RE.test(iso)) {
+      appState.selectedDate = iso;
+      appState.selectedDay = resolveWeekdayForIso(iso);
+      appState.activeTab = 'today';
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+    return;
+  }
+
   if (action === 'reset-date-today') {
     const clock = getClockNow(appState.schedule.meta.timezone, store.getState().previewMinutes);
     appState.selectedDate = clock.isoDate;
@@ -2133,26 +2478,43 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  if (action === 'mark-all-present') {
+  if (action === 'mark-day-bulk' || action === 'mark-all-present') {
     const { iso, day } = target.dataset;
+    const bulkStatus = target.dataset.status || 'present';
     if (iso && isAttendanceDateAllowed(iso) && WEEKDAYS.includes(day)) {
       const { classes } = buildDayTimeline(appState.schedule, day, store.getState().labBatch);
       const entries = [];
       for (const block of classes) {
         const hrs = block.slotIds.length;
-        // Skip ambiguous dual-lab entries unless batch selected, or mark primary course(s)
         if (block.isSplitLab) {
+          // Only skip split labs if user hasn't picked their batch yet
           continue;
         }
         entries.push({
           isoDate: iso,
           courseCode: block.courses[0],
           slotIds: block.slotIds,
-          status: 'present',
+          status: bulkStatus,
           hours: hrs
         });
       }
       attendanceStore.markMany(entries);
+      const msg =
+        bulkStatus === 'present'
+          ? 'Marked day as Present'
+          : bulkStatus === 'cancelled'
+            ? 'Marked day as Off'
+            : 'Marked day as Absent';
+      showToast(msg);
+    }
+    return;
+  }
+
+  if (action === 'quick-set-lab') {
+    const batch = target.dataset.value;
+    if (batch === 'mon-fpga' || batch === 'mon-mw') {
+      store.setLabBatch(batch);
+      showToast(batch === 'mon-fpga' ? 'Lab batch set: Mon FPGA · Thu MW' : 'Lab batch set: Mon MW · Thu FPGA');
     }
     return;
   }
@@ -2173,7 +2535,46 @@ document.addEventListener('click', (event) => {
   if (action === 'open-course-att') {
     const code = target.dataset.course;
     if (code && SAFE_CODE_RE.test(code)) {
+      appState.simSkip = 0;
+      appState.simAttend = 0;
       openSheet({ type: 'course-att', code });
+    }
+    return;
+  }
+
+  if (action === 'sim-step') {
+    const field = target.dataset.field;
+    const delta = Number(target.dataset.delta);
+    if (field === 'skip') {
+      appState.simSkip = Math.max(0, Math.min(40, appState.simSkip + delta));
+    } else if (field === 'attend') {
+      appState.simAttend = Math.max(0, Math.min(40, appState.simAttend + delta));
+    }
+    renderSheet();
+    return;
+  }
+
+  if (action === 'sim-reset') {
+    appState.simSkip = 0;
+    appState.simAttend = 0;
+    renderSheet();
+    return;
+  }
+
+  if (action === 'toggle-note') {
+    const { course, id } = target.dataset;
+    if (course && id) {
+      attendanceStore.toggleCourseNote(course, id);
+      renderSheet();
+    }
+    return;
+  }
+
+  if (action === 'delete-note') {
+    const { course, id } = target.dataset;
+    if (course && id) {
+      attendanceStore.deleteCourseNote(course, id);
+      renderSheet();
     }
     return;
   }
@@ -2186,6 +2587,22 @@ document.addEventListener('click', (event) => {
         renderSheet();
       }
     }
+    return;
+  }
+
+  if (action === 'export-ics') {
+    if (!appState.calendar) return;
+    const ics = buildSemesterIcs(appState.calendar, 'even');
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sastra-even-sem-2027.ics';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Exported sastra-even-sem-2027.ics');
     return;
   }
 
@@ -2205,6 +2622,39 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  if (action === 'copy-sync-code') {
+    const code = attendanceStore.exportSyncCode();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(code)
+        .then(() => {
+          appState.backupMessage = 'Sync code copied! Paste it on your other device.';
+          renderSheet();
+        })
+        .catch(() => {
+          window.prompt('Copy this sync code:', code);
+        });
+    } else {
+      window.prompt('Copy this sync code:', code);
+    }
+    return;
+  }
+
+  if (action === 'paste-sync-code') {
+    const input = window.prompt('Paste your TT1- sync code:');
+    if (!input) return;
+    try {
+      const imported = attendanceStore.importSyncCode(input);
+      const count = Object.keys(imported.records).length;
+      appState.backupMessage = `Synced ${count} session${count === 1 ? '' : 's'}, marks & notes.`;
+      renderSheet();
+    } catch {
+      appState.backupMessage = 'Invalid sync code. Please check and try again.';
+      renderSheet();
+    }
+    return;
+  }
+
   if (action === 'trigger-import-att') {
     const fileInput = document.getElementById('att-import-file');
     if (fileInput) fileInput.click();
@@ -2219,7 +2669,7 @@ document.addEventListener('click', (event) => {
     }
     attendanceStore.resetAll();
     appState.resetConfirm = false;
-    appState.backupMessage = 'All attendance records cleared.';
+    appState.backupMessage = 'All attendance, marks & notes cleared.';
     renderSheet();
     return;
   }
@@ -2309,6 +2759,12 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  if (action === 'set-glass-tint') {
+    store.setGlassTint(target.dataset.value);
+    renderSheet();
+    return;
+  }
+
   if (action === 'set-lab') {
     store.setLabBatch(target.dataset.value);
     renderSheet();
@@ -2327,6 +2783,20 @@ document.addEventListener('click', (event) => {
   if (action === 'reset-live-time') {
     store.setPreviewMinutes(null, { persist: true });
     renderSheet();
+    return;
+  }
+
+  if (action === 'apply-sw-update') {
+    if (appState.waitingSw) {
+      appState.waitingSw.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+    return;
+  }
+
+  if (action === 'dismiss-toast') {
+    hideToast();
     return;
   }
 });
@@ -2398,8 +2868,115 @@ sheetDialogEl.addEventListener('submit', (event) => {
       attendanceStore.setBaseline(code, attInput.value, condInput.value);
       renderSheet();
     }
+    return;
+  }
+  if (event.target && event.target.id === 'marks-form') {
+    event.preventDefault();
+    const code = event.target.dataset.course;
+    if (code) {
+      attendanceStore.setCourseMarks(code, {
+        cia1: document.getElementById('mark-cia1')?.value,
+        cia2: document.getElementById('mark-cia2')?.value,
+        cia3: document.getElementById('mark-cia3')?.value,
+        internal: document.getElementById('mark-internal')?.value
+      });
+      renderSheet();
+      showToast('CIA marks saved');
+    }
+    return;
+  }
+  if (event.target && event.target.id === 'note-form') {
+    event.preventDefault();
+    const code = event.target.dataset.course;
+    const input = document.getElementById('note-input');
+    if (code && input && input.value.trim()) {
+      attendanceStore.addCourseNote(code, input.value);
+      renderSheet();
+    }
   }
 });
+
+// Swipe Left / Right gesture on Today view to step days smoothly
+let swipeStartX = 0;
+let swipeStartY = 0;
+let swipeActive = false;
+
+viewEl.addEventListener(
+  'touchstart',
+  (event) => {
+    if (appState.activeTab !== 'today' || appState.sheet) return;
+    if (event.touches.length !== 1) return;
+    swipeStartX = event.touches[0].clientX;
+    swipeStartY = event.touches[0].clientY;
+    swipeActive = true;
+  },
+  { passive: true }
+);
+
+viewEl.addEventListener(
+  'touchend',
+  (event) => {
+    if (!swipeActive || appState.activeTab !== 'today' || appState.sheet) return;
+    swipeActive = false;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - swipeStartX;
+    const dy = touch.clientY - swipeStartY;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    const curIso = appState.selectedDate || getClockNow(appState.schedule.meta.timezone).isoDate;
+    const delta = dx < 0 ? 1 : -1;
+    if (delta === -1 && curIso <= SEMESTER_START_ISO) return;
+    const nextIso = shiftIsoDate(curIso, delta);
+    appState.selectedDate = nextIso;
+    appState.selectedDay = resolveWeekdayForIso(nextIso);
+    renderApp();
+  },
+  { passive: true }
+);
+
+/* ==========================================================================
+   Toast Notifications (Feedback & Service Worker Update Prompt)
+   ========================================================================== */
+
+function ensureToastEl() {
+  let el = document.getElementById('app-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'app-toast';
+    el.className = 'app-toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function hideToast() {
+  const el = document.getElementById('app-toast');
+  if (el) el.classList.remove('is-open');
+  if (appState.toastTimerId) {
+    window.clearTimeout(appState.toastTimerId);
+    appState.toastTimerId = null;
+  }
+}
+
+function showToast(message, options = {}) {
+  const el = ensureToastEl();
+  if (appState.toastTimerId) {
+    window.clearTimeout(appState.toastTimerId);
+    appState.toastTimerId = null;
+  }
+  const btnHtml = options.actionLabel
+    ? `<button type="button" class="app-toast-btn" data-action="${escapeHtml(
+        options.action
+      )}">${escapeHtml(options.actionLabel)}</button>`
+    : '';
+  el.innerHTML = `<span class="app-toast-msg">${escapeHtml(message)}</span>${btnHtml}`;
+  requestAnimationFrame(() => el.classList.add('is-open'));
+  if (!options.sticky) {
+    appState.toastTimerId = window.setTimeout(hideToast, 2600);
+  }
+}
 
 sheetBackdropEl.addEventListener('click', closeSheet);
 
@@ -2427,8 +3004,10 @@ attendanceStore.subscribe(() => {
 });
 
 /* ==========================================================================
-   Service Worker Registration & Bootstrap
+   Service Worker Registration & 1-Tap Update Available Toast
    ========================================================================== */
+
+let refreshingForSw = false;
 
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) {
@@ -2436,10 +3015,40 @@ async function registerServiceWorker() {
     return;
   }
   try {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshingForSw) return;
+      refreshingForSw = true;
+      window.location.reload();
+    });
+
     const reg = await navigator.serviceWorker.register('./sw.js', {
       scope: './',
       updateViaCache: 'none'
     });
+
+    const promptUpdate = (worker) => {
+      appState.waitingSw = worker;
+      showToast('Update available', {
+        actionLabel: 'Refresh',
+        action: 'apply-sw-update',
+        sticky: true
+      });
+    };
+
+    if (reg.waiting && navigator.serviceWorker.controller) {
+      promptUpdate(reg.waiting);
+    }
+
+    reg.addEventListener('updatefound', () => {
+      const installing = reg.installing;
+      if (!installing) return;
+      installing.addEventListener('statechange', () => {
+        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+          promptUpdate(installing);
+        }
+      });
+    });
+
     appState.swStatus =
       reg.active || reg.installing || reg.waiting ? 'Offline cache ready' : 'Service worker active';
   } catch {

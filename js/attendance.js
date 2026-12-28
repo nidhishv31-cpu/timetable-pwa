@@ -75,8 +75,60 @@ const DEFAULT_DATA = Object.freeze({
   version: 1,
   targetPct: 75,
   records: {},
-  baselines: {}
+  baselines: {},
+  marks: {},
+  notes: {}
 });
+
+function clampMark(val, max = 50) {
+  if (val === '' || val === null || val === undefined) return null;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(max, Math.round(n * 10) / 10));
+}
+
+function sanitizeMarks(raw) {
+  const clean = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  for (const code of Object.keys(raw)) {
+    if (!SAFE_CODE_RE.test(code)) continue;
+    const m = raw[code];
+    if (!m || typeof m !== 'object') continue;
+    const entry = {
+      cia1: clampMark(m.cia1, 50),
+      cia2: clampMark(m.cia2, 50),
+      cia3: clampMark(m.cia3, 50),
+      internal: clampMark(m.internal, 50)
+    };
+    if (entry.cia1 !== null || entry.cia2 !== null || entry.cia3 !== null || entry.internal !== null) {
+      clean[code] = entry;
+    }
+  }
+  return clean;
+}
+
+function sanitizeNotes(raw) {
+  const clean = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  for (const code of Object.keys(raw)) {
+    if (!SAFE_CODE_RE.test(code)) continue;
+    const list = raw[code];
+    if (!Array.isArray(list)) continue;
+    const items = [];
+    for (const item of list.slice(0, 20)) {
+      if (!item || typeof item !== 'object') continue;
+      const text = typeof item.text === 'string' ? item.text.trim().slice(0, 80) : '';
+      if (!text) continue;
+      const id =
+        typeof item.id === 'string' && /^[a-z0-9_-]{3,24}$/i.test(item.id)
+          ? item.id
+          : `n_${Date.now().toString(36)}_${items.length}`;
+      items.push({ id, text, done: Boolean(item.done) });
+    }
+    if (items.length > 0) clean[code] = items;
+  }
+  return clean;
+}
 
 function sanitizeRecords(raw) {
   const clean = {};
@@ -120,13 +172,15 @@ function sanitizeBaselines(raw) {
 
 function sanitizePayload(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ...DEFAULT_DATA, records: {}, baselines: {} };
+    return { ...DEFAULT_DATA, records: {}, baselines: {}, marks: {}, notes: {} };
   }
   return {
     version: 1,
     targetPct: VALID_TARGETS.includes(Number(parsed.targetPct)) ? Number(parsed.targetPct) : 75,
     records: sanitizeRecords(parsed.records),
-    baselines: sanitizeBaselines(parsed.baselines)
+    baselines: sanitizeBaselines(parsed.baselines),
+    marks: sanitizeMarks(parsed.marks),
+    notes: sanitizeNotes(parsed.notes)
   };
 }
 
@@ -286,8 +340,90 @@ export function createAttendanceStore() {
       return clean;
     },
 
+    exportSyncCode() {
+      const json = JSON.stringify({
+        v: 1,
+        t: state.targetPct,
+        r: state.records,
+        b: state.baselines,
+        m: state.marks,
+        n: state.notes
+      });
+      const bytes = new TextEncoder().encode(json);
+      let bin = '';
+      for (const byte of bytes) bin += String.fromCharCode(byte);
+      return 'TT1-' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    },
+
+    importSyncCode(code) {
+      const trimmed = String(code || '').trim();
+      const body = trimmed.startsWith('TT1-') ? trimmed.slice(4) : trimmed;
+      const padded = body.replace(/-/g, '+').replace(/_/g, '/');
+      const bin = atob(padded);
+      const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+      const json = new TextDecoder().decode(bytes);
+      const parsed = JSON.parse(json);
+      const clean = sanitizePayload({
+        targetPct: parsed.t ?? parsed.targetPct,
+        records: parsed.r ?? parsed.records,
+        baselines: parsed.b ?? parsed.baselines,
+        marks: parsed.m ?? parsed.marks,
+        notes: parsed.n ?? parsed.notes
+      });
+      commit(clean);
+      return clean;
+    },
+
+    setCourseMarks(courseCode, rawMarks) {
+      if (!SAFE_CODE_RE.test(courseCode)) return;
+      const nextMarks = { ...(state.marks || {}) };
+      const entry = {
+        cia1: clampMark(rawMarks.cia1, 50),
+        cia2: clampMark(rawMarks.cia2, 50),
+        cia3: clampMark(rawMarks.cia3, 50),
+        internal: clampMark(rawMarks.internal, 50)
+      };
+      if (entry.cia1 === null && entry.cia2 === null && entry.cia3 === null && entry.internal === null) {
+        delete nextMarks[courseCode];
+      } else {
+        nextMarks[courseCode] = entry;
+      }
+      commit({ ...state, marks: nextMarks });
+    },
+
+    addCourseNote(courseCode, rawText) {
+      if (!SAFE_CODE_RE.test(courseCode)) return;
+      const text = String(rawText || '').trim().slice(0, 80);
+      if (!text) return;
+      const nextNotes = { ...(state.notes || {}) };
+      const existing = Array.isArray(nextNotes[courseCode]) ? nextNotes[courseCode] : [];
+      if (existing.length >= 20) return;
+      const id = `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      nextNotes[courseCode] = [{ id, text, done: false }, ...existing];
+      commit({ ...state, notes: nextNotes });
+    },
+
+    toggleCourseNote(courseCode, noteId) {
+      if (!SAFE_CODE_RE.test(courseCode)) return;
+      const existing = (state.notes && state.notes[courseCode]) || [];
+      const nextList = existing.map((item) =>
+        item.id === noteId ? { ...item, done: !item.done } : item
+      );
+      commit({ ...state, notes: { ...(state.notes || {}), [courseCode]: nextList } });
+    },
+
+    deleteCourseNote(courseCode, noteId) {
+      if (!SAFE_CODE_RE.test(courseCode)) return;
+      const existing = (state.notes && state.notes[courseCode]) || [];
+      const nextList = existing.filter((item) => item.id !== noteId);
+      const nextNotes = { ...(state.notes || {}) };
+      if (nextList.length === 0) delete nextNotes[courseCode];
+      else nextNotes[courseCode] = nextList;
+      commit({ ...state, notes: nextNotes });
+    },
+
     resetAll() {
-      commit({ ...DEFAULT_DATA, targetPct: state.targetPct, records: {}, baselines: {} });
+      commit({ ...DEFAULT_DATA, targetPct: state.targetPct, records: {}, baselines: {}, marks: {}, notes: {} });
     }
   };
 }
@@ -525,4 +661,100 @@ export function getWeekdayIsoInWeek(baseIso, targetDayKey) {
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
   const mondayOffset = dow === 0 ? -6 : 1 - dow;
   return shiftIsoDate(baseIso, mondayOffset + targetIdx);
+}
+
+function diffIsoDays(fromIso, toIso) {
+  const a = Date.parse(`${fromIso}T00:00:00Z`);
+  const b = Date.parse(`${toIso}T00:00:00Z`);
+  return Math.round((b - a) / 86400000);
+}
+
+/**
+ * Returns countdown info for the next upcoming or ongoing CIA cycle in Even Sem 2027.
+ */
+export function getNextCiaCountdown(calendar, todayIso) {
+  if (!calendar || !calendar.days) return null;
+  const groups = new Map();
+  for (const [iso, entry] of Object.entries(calendar.days)) {
+    if (entry.sem !== 'even' || entry.type !== 'cia') continue;
+    const label = entry.label || 'CIA';
+    if (!groups.has(label)) {
+      groups.set(label, { label, startIso: iso, endIso: iso });
+    } else {
+      const g = groups.get(label);
+      if (iso < g.startIso) g.startIso = iso;
+      if (iso > g.endIso) g.endIso = iso;
+    }
+  }
+  const sorted = [...groups.values()].sort((a, b) => a.startIso.localeCompare(b.startIso));
+  for (const g of sorted) {
+    if (todayIso >= g.startIso && todayIso <= g.endIso) {
+      return { ...g, daysAway: 0, isOngoing: true };
+    }
+    if (todayIso < g.startIso) {
+      return { ...g, daysAway: diffIsoDays(todayIso, g.startIso), isOngoing: false };
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns working days between SEMESTER_START_ISO (Jan 4, 2027) and todayIso (inclusive)
+ * that have no recorded attendance entries yet.
+ */
+export function getUnmarkedWorkingDays(calendar, attendanceState, todayIso) {
+  if (!calendar || !calendar.days || !isAttendanceDateAllowed(todayIso)) return [];
+  const markedDates = new Set();
+  for (const key of Object.keys((attendanceState && attendanceState.records) || {})) {
+    const iso = key.slice(0, 10);
+    if (isAttendanceDateAllowed(iso)) markedDates.add(iso);
+  }
+  const unmarked = [];
+  for (const [iso, entry] of Object.entries(calendar.days)) {
+    if (entry.sem !== 'even' || typeof entry.wd !== 'number') continue;
+    if (!isAttendanceDateAllowed(iso) || iso > todayIso) continue;
+    if (!markedDates.has(iso)) unmarked.push(iso);
+  }
+  unmarked.sort();
+  return unmarked;
+}
+
+/**
+ * Summarizes recorded attendance on a single ISO date for Calendar overlay dots.
+ */
+export function getDayAttendanceStatus(isoDate, attendanceState) {
+  if (!isAttendanceDateAllowed(isoDate) || !attendanceState || !attendanceState.records) return null;
+  let present = 0;
+  let absent = 0;
+  let cancelled = 0;
+  const prefix = `${isoDate}|`;
+  for (const [key, rec] of Object.entries(attendanceState.records)) {
+    if (!key.startsWith(prefix)) continue;
+    if (rec.status === 'present') present += 1;
+    else if (rec.status === 'absent') absent += 1;
+    else if (rec.status === 'cancelled') cancelled += 1;
+  }
+  if (present === 0 && absent === 0 && cancelled === 0) return null;
+  if (present > 0 && absent > 0) return 'mixed';
+  if (present > 0) return 'present';
+  if (absent > 0) return 'absent';
+  return 'cancelled';
+}
+
+/**
+ * Pure "What-If" simulator for projecting attendance after skipping or attending extra hours.
+ */
+export function simulateCourseAttendance(stats, skipHours = 0, attendHours = 0) {
+  const skip = Math.max(0, Math.round(skipHours));
+  const attend = Math.max(0, Math.round(attendHours));
+  const nextAttended = stats.attended + attend;
+  const nextConducted = stats.conducted + skip + attend;
+  const nextPct = nextConducted > 0 ? (nextAttended / nextConducted) * 100 : null;
+  return {
+    attended: nextAttended,
+    conducted: nextConducted,
+    pct: nextPct,
+    band: getSastraBand(nextPct),
+    meetsTarget: nextPct === null ? true : nextPct >= stats.targetPct
+  };
 }

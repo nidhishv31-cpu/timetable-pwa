@@ -110,6 +110,22 @@ export function icon(name, size = 20, className = '') {
       <polyline points="4.5 7 19.5 7"/>
       <path d="M9.5 7V4.5h5V7"/>
       <path d="M6.5 7l1 12.5h9l1-12.5"/>
+    `,
+    plus: `
+      <line x1="12" y1="5" x2="12" y2="19"/>
+      <line x1="5" y1="12" x2="19" y2="12"/>
+    `,
+    copy: `
+      <rect x="9" y="9" width="11" height="11" rx="2"/>
+      <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>
+    `,
+    refresh: `
+      <polyline points="20 4 20 9 15 9"/>
+      <path d="M18.5 14A7 7 0 1 1 16.4 6.6L20 9"/>
+    `,
+    ban: `
+      <circle cx="12" cy="12" r="8.5"/>
+      <line x1="6.3" y1="17.7" x2="17.7" y2="6.3"/>
     `
   };
 
