@@ -24,9 +24,12 @@ export function isAttendanceDateAllowed(isoDate) {
 }
 
 export const SASTRA_POLICY = Object.freeze({
-  effectiveDate: 'Jan 28, 2026',
+  effectiveDate: 'July 2026',
   minRequiredPct: 75,
   safeBufferPct: 80,
+  ciaWeight: 50,
+  eseWeight: 50,
+  revaluationHours: 72,
   bands: [
     {
       key: 'safe',
@@ -62,14 +65,31 @@ export const SASTRA_POLICY = Object.freeze({
     },
     {
       key: 'mooc',
-      min: 0,
-      range: 'Below 60%',
+      min: 50,
+      range: '50% – 59.9%',
       shortLabel: 'MOOC / Repeat',
-      label: 'Approved MOOC next sem (fee + deposit) or repeat semester',
+      label: 'Approved MOOC next sem (fee + deposit) or repeat course (if cumulative ≥ 50%)',
+      tone: 'danger'
+    },
+    {
+      key: 'redo',
+      min: 0,
+      range: 'Cum. < 50%',
+      shortLabel: 'Redo Semester',
+      label: 'Not permitted for any ESE — must redo the semester next year',
       tone: 'danger'
     }
   ]
 });
+
+export const SASTRA_GRADES = Object.freeze([
+  { grade: 'S', points: 10, minTotal: 91, desc: 'Outstanding' },
+  { grade: 'A+', points: 9, minTotal: 86, desc: 'Excellent' },
+  { grade: 'A', points: 8, minTotal: 75, desc: 'Very Good' },
+  { grade: 'B', points: 7, minTotal: 66, desc: 'Good' },
+  { grade: 'C', points: 6, minTotal: 55, desc: 'Satisfactory' },
+  { grade: 'D', points: 5, minTotal: 50, desc: 'Pass' }
+]);
 
 const DEFAULT_DATA = Object.freeze({
   version: 1,
@@ -143,7 +163,11 @@ function sanitizeRecords(raw) {
       typeof rec.hours === 'number' && Number.isFinite(rec.hours) && rec.hours >= 1 && rec.hours <= 4
         ? Math.round(rec.hours)
         : 1;
-    clean[key] = { status: rec.status, hours };
+    const entry = { status: rec.status, hours };
+    if (typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0) {
+      entry.updatedAt = Math.round(rec.updatedAt);
+    }
+    clean[key] = entry;
   }
   return clean;
 }
@@ -266,7 +290,11 @@ export function createAttendanceStore() {
       if (nextRecords[key] && nextRecords[key].status === status) {
         delete nextRecords[key];
       } else {
-        nextRecords[key] = { status, hours: Math.max(1, Math.min(4, Math.round(hours))) };
+        nextRecords[key] = {
+          status,
+          hours: Math.max(1, Math.min(4, Math.round(hours))),
+          updatedAt: Date.now()
+        };
       }
       commit({ ...state, records: nextRecords });
     },
@@ -277,6 +305,7 @@ export function createAttendanceStore() {
     markMany(entries) {
       if (!Array.isArray(entries) || entries.length === 0) return;
       const nextRecords = { ...state.records };
+      const now = Date.now();
       let changed = false;
       for (const item of entries) {
         if (!isAttendanceDateAllowed(item.isoDate)) continue;
@@ -284,13 +313,17 @@ export function createAttendanceStore() {
         if (!SAFE_KEY_RE.test(key) || !VALID_STATUSES.has(item.status)) continue;
         const hrs = Math.max(1, Math.min(4, Math.round(item.hours || 1)));
         if (!nextRecords[key] || nextRecords[key].status !== item.status || nextRecords[key].hours !== hrs) {
-          nextRecords[key] = { status: item.status, hours: hrs };
+          nextRecords[key] = { status: item.status, hours: hrs, updatedAt: now };
           changed = true;
         }
       }
       if (changed) {
         commit({ ...state, records: nextRecords });
       }
+    },
+
+    restoreRecordsSnapshot(snapshotRecords) {
+      commit({ ...state, records: sanitizeRecords(snapshotRecords) });
     },
 
     deleteRecordByKey(key) {
@@ -803,4 +836,119 @@ export function simulateCourseAttendance(stats, skipHours = 0, attendHours = 0) 
     band: getSastraBand(nextPct),
     meetsTarget: nextPct === null ? true : nextPct >= stats.targetPct
   };
+}
+
+/**
+ * Returns projected attendance % if the user skips `skipHours` right now.
+ */
+export function previewSkipPct(stats, skipHours = 1) {
+  if (!stats || stats.conducted <= 0) return null;
+  const nextConducted = stats.conducted + Math.max(1, Math.round(skipHours));
+  return (stats.attended / nextConducted) * 100;
+}
+
+/**
+ * Computes required End Semester Exam (ESE) marks for each SASTRA grade (S/A+/A/B/C/D)
+ * given the student's CIA score out of 50 (official 50% CIA + 50% ESE weightage).
+ */
+export function calculateEseTargets(ciaOutOf50) {
+  if (ciaOutOf50 === null || ciaOutOf50 === undefined || !Number.isFinite(Number(ciaOutOf50))) {
+    return [];
+  }
+  const cia = Math.max(0, Math.min(50, Number(ciaOutOf50)));
+  return SASTRA_GRADES.map((g) => {
+    const need50 = Math.max(0, Math.ceil((g.minTotal - cia) * 2) / 2);
+    const need100 = Math.round(need50 * 2);
+    const status = need50 <= 0 ? 'locked' : need50 > 50 ? 'unreachable' : 'reachable';
+    return {
+      ...g,
+      need50: Math.min(50, need50),
+      need100: Math.min(100, need100),
+      rawNeed50: need50,
+      status
+    };
+  });
+}
+
+/**
+ * Festival / Long-Weekend Bunk Planner:
+ * Calculates impact on every course if the student skips all working days in [startIso, endIso].
+ */
+export function planDateRangeBunks(startIso, endIso, schedule, calendar, attendanceState, labBatch = 'both') {
+  if (!calendar || !calendar.days || !startIso || !endIso || startIso > endIso) {
+    return { workingDays: 0, courses: [] };
+  }
+  const extraSkip = {};
+  let workingDays = 0;
+
+  for (const [iso, entry] of Object.entries(calendar.days)) {
+    if (entry.sem !== 'even' || typeof entry.wd !== 'number') continue;
+    if (!isAttendanceDateAllowed(iso) || iso < startIso || iso > endIso) continue;
+    workingDays += 1;
+    let dayKey = entry.follows;
+    if (!dayKey) {
+      const dow = new Date(`${iso}T00:00:00Z`).getUTCDay();
+      if (dow >= 1 && dow <= 5) dayKey = WEEKDAYS[dow - 1];
+    }
+    if (!dayKey) continue;
+    const dayMap = schedule.weekly[dayKey] || {};
+    for (const slot of schedule.slots) {
+      const slotEntry = dayMap[String(slot.id)];
+      if (!slotEntry || !Array.isArray(slotEntry.courses) || slotEntry.courses.length === 0) continue;
+      if (slotEntry.splitLab) {
+        const resolved = resolveSlotCourses(dayKey, slotEntry, labBatch);
+        const weight = resolved.length > 1 ? 0.5 : 1;
+        for (const code of resolved) {
+          extraSkip[code] = (extraSkip[code] || 0) + weight;
+        }
+      } else {
+        for (const code of slotEntry.courses) {
+          extraSkip[code] = (extraSkip[code] || 0) + 1;
+        }
+      }
+    }
+  }
+
+  const overall = computeOverallAttendance(schedule, calendar, attendanceState, labBatch);
+  const courses = Object.keys(schedule.courses)
+    .sort()
+    .map((code) => {
+      const stats = overall.perCourse[code];
+      const skipHrs = Math.round(extraSkip[code] || 0);
+      const projected = simulateCourseAttendance(stats, skipHrs, 0);
+      return {
+        code,
+        title: schedule.courses[code].shortTitle,
+        skipHrs,
+        currentPct: stats.pct,
+        projectedPct: projected.pct,
+        band: projected.band,
+        meetsTarget: projected.meetsTarget
+      };
+    });
+
+  return { workingDays, courses };
+}
+
+/**
+ * Formats a clean WhatsApp / share-sheet-ready attendance summary.
+ */
+export function buildShareSummaryText(schedule, calendar, attendanceState, labBatch = 'both', todayIso = '') {
+  const overall = computeOverallAttendance(schedule, calendar, attendanceState, labBatch);
+  const header = `SASTRA Section E Attendance${todayIso ? ` (${todayIso})` : ''}`;
+  const overallLine =
+    overall.overallPct === null
+      ? `Overall: Not started (starts Jan 4, 2027)`
+      : `Overall: ${overall.overallPct.toFixed(1)}% (${overall.totalAttended}/${overall.totalConducted} hr) · ${overall.band.shortLabel}`;
+  const lines = [header, overallLine, ''];
+  for (const code of Object.keys(schedule.courses).sort()) {
+    const s = overall.perCourse[code];
+    const pct = s.pct === null ? '—' : `${s.pct.toFixed(1)}%`;
+    const bunkStr = s.pct !== null && s.pct < s.targetPct
+      ? `Need ${s.mustAttendNow}h`
+      : `${Math.max(0, s.semesterBunksLeft)}h left`;
+    lines.push(`${code} (${schedule.courses[code].shortTitle}): ${pct} · ${bunkStr}`);
+  }
+  lines.push('', 'Tracked with Timetable PWA · https://nidhishv31-cpu.github.io/timetable-pwa/');
+  return lines.join('\n');
 }

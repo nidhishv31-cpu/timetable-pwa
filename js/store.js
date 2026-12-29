@@ -18,6 +18,7 @@ const DEFAULT_PREFS = Object.freeze({
   theme: 'auto',          // 'auto' | 'light' | 'dark' | 'glass'
   glassTint: 'slate',     // 'slate' | 'indigo' | 'mist'
   labBatch: 'both',       // 'both' | 'mon-fpga' | 'mon-mw'
+  reminderEnabled: false, // optional 5:30 PM daily unmarked reminder
   customVenues: {},       // { [courseCode]: string }
   previewMinutes: null    // null (live) | 0..1439
 });
@@ -65,6 +66,7 @@ function safeRead() {
       theme: VALID_THEMES.includes(parsed.theme) ? parsed.theme : 'auto',
       glassTint: VALID_GLASS_TINTS.includes(parsed.glassTint) ? parsed.glassTint : 'slate',
       labBatch: VALID_LAB_BATCHES.includes(parsed.labBatch) ? parsed.labBatch : 'both',
+      reminderEnabled: Boolean(parsed.reminderEnabled),
       customVenues: sanitizeCustomVenues(parsed.customVenues),
       previewMinutes:
         typeof parsed.previewMinutes === 'number' &&
@@ -125,6 +127,22 @@ export function createStore() {
       if (!VALID_LAB_BATCHES.includes(labBatch)) return;
       if (state.labBatch === labBatch) return;
       state = { ...state, labBatch };
+      safeWrite(state);
+      notify();
+    },
+
+    setReminderEnabled(enabled) {
+      const next = Boolean(enabled);
+      if (state.reminderEnabled === next) return;
+      state = { ...state, reminderEnabled: next };
+      safeWrite(state);
+      notify();
+    },
+
+    replaceCustomVenues(rawVenues) {
+      const nextVenues = sanitizeCustomVenues(rawVenues);
+      if (JSON.stringify(state.customVenues) === JSON.stringify(nextVenues)) return;
+      state = { ...state, customVenues: nextVenues };
       safeWrite(state);
       notify();
     },

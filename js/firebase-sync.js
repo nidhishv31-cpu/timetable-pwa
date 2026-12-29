@@ -188,22 +188,41 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     return sdk;
   }
 
+  function mergeRecordsByTimestamp(localRecs = {}, remoteRecs = {}) {
+    const merged = {};
+    const allKeys = new Set([...Object.keys(localRecs), ...Object.keys(remoteRecs)]);
+    for (const key of allKeys) {
+      const l = localRecs[key];
+      const r = remoteRecs[key];
+      if (l && !r) {
+        merged[key] = l;
+      } else if (!l && r) {
+        merged[key] = r;
+      } else {
+        const lt = typeof l.updatedAt === 'number' ? l.updatedAt : 0;
+        const rt = typeof r.updatedAt === 'number' ? r.updatedAt : 0;
+        merged[key] = rt >= lt ? r : l;
+      }
+    }
+    return merged;
+  }
+
   function applyRemoteData(data) {
     applyingRemote = true;
     try {
       const localAtt = attendanceStore.getState();
-      const mergedRecords = { ...(localAtt.records || {}), ...(data.records || {}) };
-      const remoteCount = Object.keys(data.records || {}).length;
-      const localCount = Object.keys(localAtt.records || {}).length;
+      const mergedRecords = mergeRecordsByTimestamp(localAtt.records || {}, data.records || {});
+      const remoteVenues = (data.prefs && data.prefs.customVenues) || {};
+      const localVenues = prefsStore.getState().customVenues || {};
+      const mergedVenues = { ...localVenues, ...remoteVenues };
 
-      // Replace if remote is newer/non-empty; keep merged union if remote is empty
       const nextPayload = {
         version: 1,
         targetPct: data.targetPct === 80 ? 80 : 75,
-        records: remoteCount >= localCount ? (data.records || {}) : mergedRecords,
-        baselines: data.baselines || localAtt.baselines || {},
-        marks: data.marks || localAtt.marks || {},
-        notes: data.notes || localAtt.notes || {}
+        records: mergedRecords,
+        baselines: { ...(localAtt.baselines || {}), ...(data.baselines || {}) },
+        marks: { ...(localAtt.marks || {}), ...(data.marks || {}) },
+        notes: { ...(localAtt.notes || {}), ...(data.notes || {}) }
       };
       attendanceStore.importJson(JSON.stringify(nextPayload));
 
@@ -211,6 +230,10 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         if (data.prefs.theme) prefsStore.setTheme(data.prefs.theme);
         if (data.prefs.glassTint) prefsStore.setGlassTint(data.prefs.glassTint);
         if (data.prefs.labBatch) prefsStore.setLabBatch(data.prefs.labBatch);
+        if (typeof data.prefs.reminderEnabled === 'boolean') {
+          prefsStore.setReminderEnabled(data.prefs.reminderEnabled);
+        }
+        prefsStore.replaceCustomVenues(mergedVenues);
       }
     } catch {
       // Ignore malformed remote doc safely

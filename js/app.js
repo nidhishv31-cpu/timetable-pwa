@@ -12,6 +12,8 @@ import {
   SASTRA_POLICY,
   SEMESTER_START_ISO,
   buildDayAttendanceMap,
+  buildShareSummaryText,
+  calculateEseTargets,
   computeCourseAttendance,
   computeOverallAttendance,
   createAttendanceStore,
@@ -19,6 +21,8 @@ import {
   getUnmarkedWorkingDays,
   getWeekdayIsoInWeek,
   isAttendanceDateAllowed,
+  planDateRangeBunks,
+  previewSkipPct,
   shiftIsoDate,
   simulateCourseAttendance
 } from './attendance.js';
@@ -75,9 +79,12 @@ const appState = {
   selectedDate: null,         // 'YYYY-MM-DD' for attendance logging on Today tab
   calendarMonth: null,        // 'YYYY-MM'
   calendarFilter: 'all',      // 'all' | 'cia' | 'holiday' | 'event' | 'sat'
-  sheet: null,                // null | settings | venue | detail | cal-day | policy | course-att
+  sheet: null,                // null | settings | venue | detail | cal-day | policy | course-att | bunk-planner
   simSkip: 0,                 // What-If simulator skipped hrs
   simAttend: 0,               // What-If simulator extra attended hrs
+  lastBulkUndo: null,         // Previous records snapshot for 1-step bulk Undo
+  plannerStart: '2027-02-18', // Default planner start (Even Sem)
+  plannerEnd: '2027-02-19',   // Default planner end
   waitingSw: null,            // Waiting service worker for 1-tap refresh toast
   toastTimerId: null,
   resetConfirm: false,
@@ -361,11 +368,12 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       ? block.courses.map((c) => schedule.courses[c].shortTitle).join(' & ')
       : primaryCourse.faculty;
 
+    const shortRoom = getVenueDisplay(primaryCourse).text.split(',')[0];
     bodyHtml = `
       <div class="status-top">
-        <span class="status-state status-state--upcoming mono">Next · Starts in ${escapeHtml(
+        <span class="status-state status-state--upcoming mono">Next · ${escapeHtml(
           formatDurationCompact(status.startsInMin)
-        )}</span>
+        )} · ${escapeHtml(shortRoom)}</span>
         <span class="status-code mono">${escapeHtml(codesLabel)}</span>
       </div>
       <h2 class="status-course-title">${escapeHtml(title)}</h2>
@@ -507,6 +515,13 @@ function renderAttendanceMarkRow(isoDate, courseCode, slotIds, courseStats) {
   const hours = slotIds.length;
   const rec = attendanceStore.getRecord(isoDate, courseCode, slotIds);
   const status = rec ? rec.status : null;
+  const skipNext = courseStats && courseStats.conducted > 0 && status !== 'absent'
+    ? previewSkipPct(courseStats, hours)
+    : null;
+  const skipHintHtml =
+    skipNext !== null
+      ? `<span class="att-skip-hint mono ${skipNext < courseStats.targetPct ? 'att-inline-meta--warn' : ''}">Skip → ${Math.round(skipNext)}%</span>`
+      : '';
 
   return `
     <div class="att-mark-row">
@@ -555,7 +570,10 @@ function renderAttendanceMarkRow(isoDate, courseCode, slotIds, courseStats) {
           <span>Off</span>
         </button>
       </div>
-      <span class="att-inline-meta mono ${statInfo.cls}">${escapeHtml(statInfo.text)}</span>
+      <div class="att-inline-stack">
+        <span class="att-inline-meta mono ${statInfo.cls}">${escapeHtml(statInfo.text)}</span>
+        ${skipHintHtml}
+      </div>
     </div>
   `;
 }
@@ -1434,6 +1452,16 @@ function renderCoursesView(schedule, clock) {
           overall.targetPct === 80
         }">80% Safe Buffer</button>
       </div>
+      <div class="btn-row" style="margin-top:10px">
+        <button type="button" class="btn-secondary" style="flex:1;min-height:38px;white-space:nowrap" data-action="open-bunk-planner">
+          ${icon('calendar', 14)}
+          <span>Plan Trip</span>
+        </button>
+        <button type="button" class="btn-secondary" style="flex:1;min-height:38px;white-space:nowrap" data-action="share-attendance">
+          ${icon('copy', 14)}
+          <span>Share</span>
+        </button>
+      </div>
     </section>
     ${unmarkedCoursesBanner}
   `;
@@ -1733,6 +1761,22 @@ function renderSheet() {
 
       <div class="sheet-section">
         <div class="sheet-label">
+          <span>Daily 5:30 PM Reminder</span>
+          <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${
+            prefs.reminderEnabled ? 'On' : 'Off'
+          }</span>
+        </div>
+        <button type="button" class="btn-secondary btn-full" data-action="toggle-reminder" aria-pressed="${
+          Boolean(prefs.reminderEnabled)
+        }">
+          ${icon('clock', 15)}
+          <span>${prefs.reminderEnabled ? 'Disable Unmarked Reminder' : 'Enable 5:30 PM Unmarked Reminder'}</span>
+        </button>
+        <p class="sheet-helper">Reminds you on working days if today's classes haven't been marked yet (add to iPhone Home Screen for alerts).</p>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">
           <span>Backup &amp; Device Sync</span>
           <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${loggedSessions} logged</span>
         </div>
@@ -1859,14 +1903,95 @@ function renderSheet() {
       </div>
       <div class="sheet-section">
         <p class="sheet-helper" style="margin-top:0;margin-bottom:12px">
-          Official SASTRA Deemed University circular effective ${escapeHtml(
+          Official SASTRA Deemed University Examination Regulations effective ${escapeHtml(
             SASTRA_POLICY.effectiveDate
-          )} (minimum revised from 80% to 75% per course).
+          )} (source: sastra.edu).
         </p>
         <div class="policy-band-list">${bandsHtml}</div>
+        <div class="policy-facts-box">
+          <div class="policy-fact"><strong>CIA / ESE Weight:</strong> 50% Continuous Assessment + 50% End Semester (best 2 of 3 CIAs).</div>
+          <div class="policy-fact"><strong>Arrear Formula:</strong> M = max(I + E, 2E) in supplementary exams.</div>
+          <div class="policy-fact"><strong>Distinction &amp; Honours:</strong> CGPA ≥ 7.5 with all courses passed on first attempt.</div>
+          <div class="policy-fact"><strong>Revaluation &amp; Copies:</strong> Apply within 72 hours of result declaration via SWI.</div>
+        </div>
         <p class="sheet-helper" style="margin-top:12px">
-          Attendance counting starts Monday, Jan 4, 2027 (Even Sem Day 1); dates before Jan 4 are not counted. Bunks left are calculated per course against all 75 Even Sem 2027 working days (including working Saturdays), minus any classes marked Off.
+          Attendance counting starts Monday, Jan 4, 2027 (Even Sem Day 1). Bunks left are calculated against all 75 Even Sem 2027 working days (including working Saturdays), minus classes marked Off.
         </p>
+      </div>
+    `;
+    return;
+  }
+
+  if (appState.sheet.type === 'bunk-planner') {
+    const plan = planDateRangeBunks(
+      appState.plannerStart,
+      appState.plannerEnd,
+      appState.schedule,
+      appState.calendar,
+      attState,
+      prefs.labBatch
+    );
+    const rowsHtml = plan.courses
+      .filter((c) => c.skipHrs > 0)
+      .map((c) => {
+        const curStr = c.currentPct === null ? '—' : `${c.currentPct.toFixed(1)}%`;
+        const projStr = c.projectedPct === null ? '—' : `${c.projectedPct.toFixed(1)}%`;
+        const toneCls = c.meetsTarget
+          ? 'att-band-pill--live'
+          : c.projectedPct < 65
+            ? 'att-band-pill--danger'
+            : 'att-band-pill--warn';
+        return `
+          <div class="planner-row">
+            <div class="planner-course">
+              <span class="class-code mono">${escapeHtml(c.code)}</span>
+              <span class="planner-sub">${escapeHtml(c.title)} · skip ${c.skipHrs}h</span>
+            </div>
+            <div class="planner-impact">
+              <span class="mono planner-pct">${escapeHtml(curStr)} → ${escapeHtml(projStr)}</span>
+              <span class="att-band-pill ${toneCls}">${escapeHtml(c.band.shortLabel)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    sheetDialogEl.innerHTML = `
+      <div class="sheet-grab" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="sheet-title">Trip &amp; Fest Bunk Planner</h2>
+        <button type="button" class="sheet-close" data-action="close-sheet" aria-label="Close bunk planner">
+          ${icon('close', 18)}
+        </button>
+      </div>
+      <div class="sheet-section">
+        <div class="planner-presets">
+          <button type="button" class="att-mini-btn" data-action="planner-preset" data-start="2027-01-13" data-end="2027-01-18">Pongal Bridge</button>
+          <button type="button" class="att-mini-btn" data-action="planner-preset" data-start="2027-02-18" data-end="2027-02-19">2-Day Leave</button>
+          <button type="button" class="att-mini-btn" data-action="planner-preset" data-start="2027-03-22" data-end="2027-03-24">3-Day Break</button>
+        </div>
+        <div class="baseline-grid" style="margin-top:10px">
+          <label class="baseline-field">
+            <span>From Date</span>
+            <input type="date" id="planner-start" class="text-input mono" min="2027-01-04" max="2027-04-23" value="${escapeHtml(
+              appState.plannerStart
+            )}">
+          </label>
+          <label class="baseline-field">
+            <span>To Date</span>
+            <input type="date" id="planner-end" class="text-input mono" min="2027-01-04" max="2027-04-23" value="${escapeHtml(
+              appState.plannerEnd
+            )}">
+          </label>
+        </div>
+        <p class="sheet-helper">${plan.workingDays} working day${
+          plan.workingDays === 1 ? '' : 's'
+        } in selected range (Even Sem holidays &amp; Sundays skipped automatically).</p>
+      </div>
+      <div class="sheet-section">
+        <div class="planner-list">
+          ${rowsHtml || '<p class="sheet-helper" style="margin-top:0">No regular classes fall in this date range.</p>'}
+        </div>
       </div>
     `;
     return;
@@ -2111,6 +2236,37 @@ function renderSheet() {
           <div class="btn-row">
             <button type="submit" class="btn-secondary btn-full">Save Marks</button>
           </div>
+          ${(() => {
+            const ciaScore = totalInternal !== null ? Math.min(50, totalInternal) : null;
+            if (ciaScore === null) {
+              return '<p class="sheet-helper">Enter your CIA marks (capped at 50) to see required End Sem (ESE) scores for S, A+, A, B, C &amp; D grades.</p>';
+            }
+            const targets = calculateEseTargets(ciaScore);
+            const rows = targets
+              .map((t) => {
+                const badge =
+                  t.status === 'locked'
+                    ? 'Locked'
+                    : t.status === 'unreachable'
+                      ? 'Needs >50'
+                      : `${t.need50}/50 (${t.need100}%)`;
+                return `<div class="ese-row ${t.status === 'unreachable' ? 'ese-row--muted' : ''}">
+                  <span class="ese-grade mono">${escapeHtml(t.grade)} <small>${t.minTotal}%+</small></span>
+                  <span class="ese-need mono">${escapeHtml(badge)}</span>
+                </div>`;
+              })
+              .join('');
+            return `
+              <div class="ese-box">
+                <div class="ese-head">
+                  <span>Target ESE Needed (CIA ${ciaScore.toFixed(1)}/50)</span>
+                  <span class="mono">50/50 split</span>
+                </div>
+                <div class="ese-grid">${rows}</div>
+                <p class="sheet-helper" style="margin-top:6px">Official SASTRA rule: total = CIA/50 + ESE/50 (arrear formula: max(I+E, 2E)).</p>
+              </div>
+            `;
+          })()}
         </div>
       </form>
 
@@ -2565,6 +2721,7 @@ document.addEventListener('click', (event) => {
           hours: hrs
         });
       }
+      appState.lastBulkUndo = { ...(attendanceStore.getState().records || {}) };
       attendanceStore.markMany(entries);
       const msg =
         bulkStatus === 'present'
@@ -2572,8 +2729,70 @@ document.addEventListener('click', (event) => {
           : bulkStatus === 'cancelled'
             ? 'Marked day as Off'
             : 'Marked day as Absent';
-      showToast(msg);
+      showToast(msg, { actionLabel: 'Undo', action: 'undo-bulk' });
     }
+    return;
+  }
+
+  if (action === 'undo-bulk') {
+    if (appState.lastBulkUndo) {
+      attendanceStore.restoreRecordsSnapshot(appState.lastBulkUndo);
+      appState.lastBulkUndo = null;
+      showToast('Undone');
+    } else {
+      hideToast();
+    }
+    return;
+  }
+
+  if (action === 'open-bunk-planner') {
+    openSheet({ type: 'bunk-planner' });
+    return;
+  }
+
+  if (action === 'planner-preset') {
+    const start = target.dataset.start;
+    const end = target.dataset.end;
+    if (start && end && SAFE_ISO_RE.test(start) && SAFE_ISO_RE.test(end)) {
+      appState.plannerStart = start;
+      appState.plannerEnd = end;
+      renderSheet();
+    }
+    return;
+  }
+
+  if (action === 'share-attendance') {
+    const attState = attendanceStore.getState();
+    const overall = computeOverallAttendance(
+      appState.schedule,
+      appState.calendar,
+      attState,
+      store.getState().labBatch
+    );
+    const text = buildShareSummaryText(overall, appState.schedule);
+    if (navigator.share) {
+      navigator
+        .share({ title: 'SASTRA Attendance Summary', text })
+        .catch(() => {});
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => showToast('Summary copied — ready to paste'))
+        .catch(() => window.prompt('Copy your attendance summary:', text));
+    } else {
+      window.prompt('Copy your attendance summary:', text);
+    }
+    return;
+  }
+
+  if (action === 'toggle-reminder') {
+    const next = !store.getState().reminderEnabled;
+    store.setReminderEnabled(next);
+    if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+    showToast(next ? '5:30 PM reminder enabled' : 'Daily reminder disabled');
+    renderSheet();
     return;
   }
 
@@ -2919,6 +3138,24 @@ sheetDialogEl.addEventListener('change', (event) => {
     store.setPreviewMinutes(mins, { persist: true });
     return;
   }
+  if (event.target && event.target.id === 'planner-start') {
+    const val = event.target.value;
+    if (SAFE_ISO_RE.test(val)) {
+      appState.plannerStart = val;
+      if (appState.plannerEnd < val) appState.plannerEnd = val;
+      renderSheet();
+    }
+    return;
+  }
+  if (event.target && event.target.id === 'planner-end') {
+    const val = event.target.value;
+    if (SAFE_ISO_RE.test(val)) {
+      appState.plannerEnd = val;
+      if (appState.plannerStart > val) appState.plannerStart = val;
+      renderSheet();
+    }
+    return;
+  }
   if (event.target && event.target.id === 'att-import-file') {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
@@ -3145,6 +3382,37 @@ async function registerServiceWorker() {
   }
 }
 
+function checkDailyReminder() {
+  if (!appState.schedule || !appState.calendar) return;
+  if (!store.getState().reminderEnabled) return;
+  const clock = getClockNow(appState.schedule.meta.timezone, null);
+  if (!isAttendanceDateAllowed(clock.isoDate)) return;
+  if (clock.minutes < 1050) return; // 5:30 PM IST (17 * 60 + 30)
+  const key = 'timetable_reminder_shown_date';
+  try {
+    if (window.localStorage.getItem(key) === clock.isoDate) return;
+  } catch {
+    return;
+  }
+  const unmarked = getUnmarkedWorkingDays(appState.calendar, attendanceStore.getState(), clock.isoDate);
+  if (!unmarked.includes(clock.isoDate)) return;
+  try {
+    window.localStorage.setItem(key, clock.isoDate);
+  } catch {
+    // ignore storage errors
+  }
+  const msg = "Today's attendance isn't marked yet";
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try {
+      new Notification('Timetable · SASTRA', { body: msg });
+    } catch {
+      showToast(msg, { actionLabel: 'Open', action: 'reset-date-today' });
+    }
+  } else {
+    showToast(msg, { actionLabel: 'Open', action: 'reset-date-today' });
+  }
+}
+
 async function init() {
   try {
     const [scheduleRes, calendarRes] = await Promise.all([
@@ -3170,6 +3438,7 @@ async function init() {
     registerServiceWorker();
     scheduleNextMinuteTick();
     cloudSync.bootstrapIfSignedIn();
+    checkDailyReminder();
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
@@ -3180,6 +3449,7 @@ async function init() {
           }
         }
         scheduleNextMinuteTick();
+        checkDailyReminder();
       }
     });
   } catch (err) {
