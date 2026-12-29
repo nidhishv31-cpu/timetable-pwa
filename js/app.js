@@ -7,6 +7,7 @@
    ========================================================================== */
 
 import { createStore } from './store.js';
+import { createCloudSync } from './firebase-sync.js';
 import {
   SASTRA_POLICY,
   SEMESTER_START_ISO,
@@ -53,6 +54,15 @@ import { icon } from './icons.js';
 
 const store = createStore();
 const attendanceStore = createAttendanceStore();
+const cloudSync = createCloudSync({
+  attendanceStore,
+  prefsStore: store,
+  onStatusChange: () => {
+    if (appState.sheet && appState.sheet.type === 'settings') {
+      renderSheet();
+    }
+  }
+});
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const SAFE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1675,6 +1685,54 @@ function renderSheet() {
 
       <div class="sheet-section">
         <div class="sheet-label">
+          <span>Cloud Sync (Firestore)</span>
+          <span class="mono" style="font-size:var(--text-xs);color:${
+            cloudSync.getStatus().state === 'synced'
+              ? 'var(--status-live)'
+              : cloudSync.getStatus().state === 'error'
+                ? 'var(--cal-cia)'
+                : 'var(--text-tertiary)'
+          }">${escapeHtml(
+            cloudSync.getStatus().state === 'synced'
+              ? 'Synced'
+              : cloudSync.getStatus().state === 'syncing'
+                ? 'Syncing…'
+                : cloudSync.getStatus().state === 'offline'
+                  ? 'Offline'
+                  : cloudSync.getStatus().state === 'error'
+                    ? 'Error'
+                    : 'Local'
+          )}</span>
+        </div>
+        ${
+          cloudSync.getStatus().user
+            ? `
+              <p class="sheet-helper" style="margin-top:0;margin-bottom:8px">
+                Signed in as <strong>${escapeHtml(cloudSync.getStatus().user.email)}</strong> · ${escapeHtml(
+                  cloudSync.getStatus().message
+                )}
+              </p>
+              <div class="btn-row" style="margin-top:0">
+                <button type="button" class="btn-secondary" style="flex:1" data-action="cloud-sync-now">
+                  ${icon('refresh', 15)}
+                  <span>Sync Now</span>
+                </button>
+                <button type="button" class="btn-secondary" style="flex:1" data-action="cloud-sign-out">
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            `
+            : `
+              <button type="button" class="btn-primary btn-full" data-action="cloud-sign-in">
+                <span>Sign in with Google to Sync</span>
+              </button>
+              <p class="sheet-helper">${escapeHtml(cloudSync.getStatus().message)} · Syncs attendance, marks, notes &amp; theme in real time (Mumbai region).</p>
+            `
+        }
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">
           <span>Backup &amp; Device Sync</span>
           <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${loggedSessions} logged</span>
         </div>
@@ -2810,6 +2868,22 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  if (action === 'cloud-sign-in') {
+    cloudSync.signInWithGoogle();
+    return;
+  }
+
+  if (action === 'cloud-sign-out') {
+    cloudSync.signOut();
+    return;
+  }
+
+  if (action === 'cloud-sync-now') {
+    cloudSync.syncNow();
+    showToast('Syncing to Firestore…');
+    return;
+  }
+
   if (action === 'dismiss-toast') {
     hideToast();
     return;
@@ -3095,6 +3169,7 @@ async function init() {
     renderApp();
     registerServiceWorker();
     scheduleNextMinuteTick();
+    cloudSync.bootstrapIfSignedIn();
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {

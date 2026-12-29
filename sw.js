@@ -5,7 +5,7 @@
    - Stale-While-Revalidate for schedule.json (instant offline + fresh updates)
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v17';
+const CACHE_VERSION = 'timetable-pwa-v18';
 
 const PRECACHE_ASSETS = [
   './',
@@ -18,6 +18,7 @@ const PRECACHE_ASSETS = [
   './js/theme-init.js',
   './js/store.js',
   './js/attendance.js',
+  './js/firebase-sync.js',
   './js/ics-export.js',
   './js/time-engine.js',
   './js/icons.js',

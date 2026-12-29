@@ -1,0 +1,196 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structure:
+//
+// Collection: users
+// Document ID: {userId} (must match Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, size 1..128, == userId == request.auth.uid)
+//       Owner identifier matching the document ID and authenticated user.
+//   - version: int (required, must equal 1)
+//       Schema version for the persisted timetable/attendance state.
+//   - targetPct: number (required, must be 75 or 80)
+//       User's attendance target percentage under SASTRA policy.
+//   - records: map (required, size <= 500)
+//       Attendance records map keyed by `YYYY-MM-DD|COURSE|slots`.
+//   - baselines: map (required, size <= 20)
+//       Optional prior attendance adjustments keyed by course code.
+//   - marks: map (required, size <= 20)
+//       Optional CIA marks keyed by course code.
+//   - notes: map (required, size <= 20)
+//       Optional quick checklist notes keyed by course code.
+//   - prefs: map (optional, size <= 10, allowed keys: theme, glassTint,
+//       labBatch, customVenues, previewMinutes)
+//       UI and timetable preferences.
+//   - updatedAt: timestamp or string (optional, string size 1..40)
+//       Last modification timestamp (server timestamp or ISO 8601 string).
+//
+// ===============================================================
+// Access Matrix
+// ===============================================================
+//
+// Path: /users/{userId}
+//   - get:    owner only (request.auth != null && request.auth.uid == userId)
+//   - list:   denied (false — no user discovery needed)
+//   - create: owner only, uid == userId, passes isValidUserData()
+//   - update: owner only, uid immutable, passes isValidUserData()
+//   - delete: owner only
+//
+// All other paths (/{document=**}):
+//   - read, write: denied by default (false)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Ensure the uid field is present and unchanged on update
+    function uidNotModified() {
+      return ('uid' in request.resource.data) &&
+        ('uid' in resource.data) &&
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required top-level fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields (strict schema)
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate optional updatedAt field (timestamp or bounded ISO string)
+    function isValidUpdatedAt(data) {
+      return !('updatedAt' in data) ||
+        data.updatedAt is timestamp ||
+        (data.updatedAt is string &&
+          data.updatedAt.size() >= 1 &&
+          data.updatedAt.size() <= 40);
+    }
+
+    // Validate optional prefs map structure and value domains
+    function isValidPrefs(prefs) {
+      return prefs is map &&
+        prefs.size() <= 10 &&
+        prefs.keys().hasOnly([
+          'theme',
+          'glassTint',
+          'labBatch',
+          'customVenues',
+          'previewMinutes'
+        ]) &&
+        (!('theme' in prefs) ||
+          prefs.theme in ['auto', 'light', 'dark', 'glass']) &&
+        (!('glassTint' in prefs) ||
+          prefs.glassTint in ['slate', 'indigo', 'mist']) &&
+        (!('labBatch' in prefs) ||
+          prefs.labBatch in ['both', 'mon-fpga', 'mon-mw']) &&
+        (!('customVenues' in prefs) ||
+          (prefs.customVenues is map && prefs.customVenues.size() <= 20)) &&
+        (!('previewMinutes' in prefs) ||
+          prefs.previewMinutes == null ||
+          (prefs.previewMinutes is number &&
+            prefs.previewMinutes >= 0 &&
+            prefs.previewMinutes < 1440));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUserData(data) {
+      let requiredFields = [
+        'uid',
+        'version',
+        'targetPct',
+        'records',
+        'baselines',
+        'marks',
+        'notes'
+      ];
+      let allowedFields = [
+        'uid',
+        'version',
+        'targetPct',
+        'records',
+        'baselines',
+        'marks',
+        'notes',
+        'prefs',
+        'updatedAt'
+      ];
+
+      return hasRequiredFields(data, requiredFields) &&
+        hasOnlyAllowedFields(data, allowedFields) &&
+        data.uid is string &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        data.version is int &&
+        data.version == 1 &&
+        data.targetPct is number &&
+        (data.targetPct == 75 || data.targetPct == 80) &&
+        data.records is map &&
+        data.records.size() <= 500 &&
+        data.baselines is map &&
+        data.baselines.size() <= 20 &&
+        data.marks is map &&
+        data.marks.size() <= 20 &&
+        data.notes is map &&
+        data.notes.size() <= 20 &&
+        (!('prefs' in data) || isValidPrefs(data.prefs)) &&
+        isValidUpdatedAt(data);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Single-owner read; disallow listing/discovery of other users
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      // Owner-only creation with strict schema & UID binding
+      allow create: if isOwner(userId) &&
+        request.resource.data.uid == userId &&
+        isValidUserData(request.resource.data);
+
+      // Owner-only update with immutable UID & full validator re-check
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        request.resource.data.uid == userId &&
+        isValidUserData(request.resource.data);
+
+      // Owner-only deletion
+      allow delete: if isOwner(userId);
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

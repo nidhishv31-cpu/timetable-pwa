@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "timetable-ece69",
+    "production": "timetable-ece69"
+  }
+}
