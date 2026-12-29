@@ -89,6 +89,16 @@ function safeWrite(prefs) {
   }
 }
 
+function shallowEqualObj(a, b) {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, k) || a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
 export function createStore() {
   let state = safeRead();
   const listeners = new Set();
@@ -141,8 +151,49 @@ export function createStore() {
 
     replaceCustomVenues(rawVenues) {
       const nextVenues = sanitizeCustomVenues(rawVenues);
-      if (JSON.stringify(state.customVenues) === JSON.stringify(nextVenues)) return;
+      if (shallowEqualObj(state.customVenues, nextVenues)) return;
       state = { ...state, customVenues: nextVenues };
+      safeWrite(state);
+      notify();
+    },
+
+    batchUpdate(patch) {
+      if (!patch || typeof patch !== 'object') return;
+      let changed = false;
+      const next = { ...state };
+      if (patch.theme !== undefined && VALID_THEMES.includes(patch.theme) && next.theme !== patch.theme) {
+        next.theme = patch.theme;
+        changed = true;
+      }
+      if (
+        patch.glassTint !== undefined &&
+        VALID_GLASS_TINTS.includes(patch.glassTint) &&
+        next.glassTint !== patch.glassTint
+      ) {
+        next.glassTint = patch.glassTint;
+        changed = true;
+      }
+      if (
+        patch.labBatch !== undefined &&
+        VALID_LAB_BATCHES.includes(patch.labBatch) &&
+        next.labBatch !== patch.labBatch
+      ) {
+        next.labBatch = patch.labBatch;
+        changed = true;
+      }
+      if (typeof patch.reminderEnabled === 'boolean' && next.reminderEnabled !== patch.reminderEnabled) {
+        next.reminderEnabled = patch.reminderEnabled;
+        changed = true;
+      }
+      if (patch.customVenues !== undefined) {
+        const cleanVenues = sanitizeCustomVenues(patch.customVenues);
+        if (!shallowEqualObj(next.customVenues, cleanVenues)) {
+          next.customVenues = cleanVenues;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      state = next;
       safeWrite(state);
       notify();
     },

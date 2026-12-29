@@ -367,8 +367,14 @@ export function createAttendanceStore() {
     },
 
     importJson(rawText) {
+      if (typeof rawText !== 'string' || rawText.length > 262144) {
+        throw new Error('Import payload exceeds 256 KB limit.');
+      }
       const parsed = JSON.parse(rawText);
       const clean = sanitizePayload(parsed);
+      if (JSON.stringify(clean) === JSON.stringify(state)) {
+        return state;
+      }
       commit(clean);
       return clean;
     },
@@ -390,11 +396,17 @@ export function createAttendanceStore() {
 
     importSyncCode(code) {
       const trimmed = String(code || '').trim();
+      if (trimmed.length > 360000) {
+        throw new Error('Sync code exceeds maximum allowed length.');
+      }
       const body = trimmed.startsWith('TT1-') ? trimmed.slice(4) : trimmed;
       const padded = body.replace(/-/g, '+').replace(/_/g, '/');
       const bin = atob(padded);
       const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
       const json = new TextDecoder().decode(bytes);
+      if (json.length > 262144) {
+        throw new Error('Decoded sync payload exceeds 256 KB limit.');
+      }
       const parsed = JSON.parse(json);
       const clean = sanitizePayload({
         targetPct: parsed.t ?? parsed.targetPct,
@@ -403,6 +415,9 @@ export function createAttendanceStore() {
         marks: parsed.m ?? parsed.marks,
         notes: parsed.n ?? parsed.notes
       });
+      if (JSON.stringify(clean) === JSON.stringify(state)) {
+        return state;
+      }
       commit(clean);
       return clean;
     },

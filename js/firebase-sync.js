@@ -34,25 +34,14 @@ const OperationType = Object.freeze({
   WRITE: 'write'
 });
 
-function formatFirestoreError(auth, error, operationType, path) {
-  const u = auth ? auth.currentUser : null;
+function formatFirestoreError(_auth, error, operationType, path) {
   const errInfo = {
+    code: error && typeof error.code === 'string' ? error.code : 'unknown',
     error: error instanceof Error ? error.message : String(error),
     operationType,
-    path,
-    authInfo: {
-      userId: u ? u.uid : null,
-      email: u ? u.email : null,
-      emailVerified: u ? u.emailVerified : null,
-      isAnonymous: u ? u.isAnonymous : null,
-      tenantId: u ? u.tenantId : null,
-      providerInfo:
-        u && Array.isArray(u.providerData)
-          ? u.providerData.map((p) => ({ providerId: p.providerId, email: p.email }))
-          : []
-    }
+    path
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo.code, errInfo.operationType);
   return errInfo;
 }
 
@@ -188,19 +177,43 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     return sdk;
   }
 
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  function isPlainObj(val) {
+    return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+  }
+
+  function safeObjectMerge(localObj, remoteObj) {
+    const out = {};
+    if (isPlainObj(localObj)) {
+      for (const key of Object.keys(localObj)) {
+        if (!FORBIDDEN_KEYS.has(key)) out[key] = localObj[key];
+      }
+    }
+    if (isPlainObj(remoteObj)) {
+      for (const key of Object.keys(remoteObj)) {
+        if (!FORBIDDEN_KEYS.has(key)) out[key] = remoteObj[key];
+      }
+    }
+    return out;
+  }
+
   function mergeRecordsByTimestamp(localRecs = {}, remoteRecs = {}) {
     const merged = {};
-    const allKeys = new Set([...Object.keys(localRecs), ...Object.keys(remoteRecs)]);
+    const localMap = isPlainObj(localRecs) ? localRecs : {};
+    const remoteMap = isPlainObj(remoteRecs) ? remoteRecs : {};
+    const allKeys = new Set([...Object.keys(localMap), ...Object.keys(remoteMap)]);
     for (const key of allKeys) {
-      const l = localRecs[key];
-      const r = remoteRecs[key];
+      if (FORBIDDEN_KEYS.has(key)) continue;
+      const l = isPlainObj(localMap[key]) ? localMap[key] : null;
+      const r = isPlainObj(remoteMap[key]) ? remoteMap[key] : null;
       if (l && !r) {
         merged[key] = l;
       } else if (!l && r) {
         merged[key] = r;
-      } else {
-        const lt = typeof l.updatedAt === 'number' ? l.updatedAt : 0;
-        const rt = typeof r.updatedAt === 'number' ? r.updatedAt : 0;
+      } else if (l && r) {
+        const lt = typeof l.updatedAt === 'number' && Number.isFinite(l.updatedAt) ? l.updatedAt : 0;
+        const rt = typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : 0;
         merged[key] = rt >= lt ? r : l;
       }
     }
@@ -212,28 +225,30 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     try {
       const localAtt = attendanceStore.getState();
       const mergedRecords = mergeRecordsByTimestamp(localAtt.records || {}, data.records || {});
-      const remoteVenues = (data.prefs && data.prefs.customVenues) || {};
+      const remotePrefs = isPlainObj(data.prefs) ? data.prefs : null;
+      const remoteVenues = remotePrefs && isPlainObj(remotePrefs.customVenues) ? remotePrefs.customVenues : {};
       const localVenues = prefsStore.getState().customVenues || {};
-      const mergedVenues = { ...localVenues, ...remoteVenues };
+      const mergedVenues = safeObjectMerge(localVenues, remoteVenues);
 
       const nextPayload = {
         version: 1,
         targetPct: data.targetPct === 80 ? 80 : 75,
         records: mergedRecords,
-        baselines: { ...(localAtt.baselines || {}), ...(data.baselines || {}) },
-        marks: { ...(localAtt.marks || {}), ...(data.marks || {}) },
-        notes: { ...(localAtt.notes || {}), ...(data.notes || {}) }
+        baselines: safeObjectMerge(localAtt.baselines, data.baselines),
+        marks: safeObjectMerge(localAtt.marks, data.marks),
+        notes: safeObjectMerge(localAtt.notes, data.notes)
       };
       attendanceStore.importJson(JSON.stringify(nextPayload));
 
-      if (data.prefs && typeof data.prefs === 'object') {
-        if (data.prefs.theme) prefsStore.setTheme(data.prefs.theme);
-        if (data.prefs.glassTint) prefsStore.setGlassTint(data.prefs.glassTint);
-        if (data.prefs.labBatch) prefsStore.setLabBatch(data.prefs.labBatch);
-        if (typeof data.prefs.reminderEnabled === 'boolean') {
-          prefsStore.setReminderEnabled(data.prefs.reminderEnabled);
+      if (remotePrefs) {
+        const patch = { customVenues: mergedVenues };
+        if (remotePrefs.theme) patch.theme = remotePrefs.theme;
+        if (remotePrefs.glassTint) patch.glassTint = remotePrefs.glassTint;
+        if (remotePrefs.labBatch) patch.labBatch = remotePrefs.labBatch;
+        if (typeof remotePrefs.reminderEnabled === 'boolean') {
+          patch.reminderEnabled = remotePrefs.reminderEnabled;
         }
-        prefsStore.replaceCustomVenues(mergedVenues);
+        prefsStore.batchUpdate(patch);
       }
     } catch {
       // Ignore malformed remote doc safely
@@ -257,6 +272,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         theme: prefs.theme || 'auto',
         glassTint: prefs.glassTint || 'slate',
         labBatch: prefs.labBatch || 'both',
+        reminderEnabled: Boolean(prefs.reminderEnabled),
         customVenues: prefs.customVenues || {}
       },
       updatedAt: new Date().toISOString()

@@ -24,7 +24,7 @@ rules_version = '2';
 //   - notes: map (required, size <= 20)
 //       Optional quick checklist notes keyed by course code.
 //   - prefs: map (optional, size <= 10, allowed keys: theme, glassTint,
-//       labBatch, customVenues, previewMinutes)
+//       labBatch, customVenues, previewMinutes, reminderEnabled)
 //       UI and timetable preferences.
 //   - updatedAt: timestamp or string (optional, string size 1..40)
 //       Last modification timestamp (server timestamp or ISO 8601 string).
@@ -97,7 +97,8 @@ service cloud.firestore {
           'glassTint',
           'labBatch',
           'customVenues',
-          'previewMinutes'
+          'previewMinutes',
+          'reminderEnabled'
         ]) &&
         (!('theme' in prefs) ||
           prefs.theme in ['auto', 'light', 'dark', 'glass']) &&
@@ -111,7 +112,9 @@ service cloud.firestore {
           prefs.previewMinutes == null ||
           (prefs.previewMinutes is number &&
             prefs.previewMinutes >= 0 &&
-            prefs.previewMinutes < 1440));
+            prefs.previewMinutes < 1440)) &&
+        (!('reminderEnabled' in prefs) ||
+          prefs.reminderEnabled is bool);
     }
 
     // ===============================================================

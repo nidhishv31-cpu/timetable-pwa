@@ -5,7 +5,7 @@
    - Stale-While-Revalidate for schedule.json (instant offline + fresh updates)
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v19';
+const CACHE_VERSION = 'timetable-pwa-v20';
 
 const PRECACHE_ASSETS = [
   './',
@@ -108,20 +108,20 @@ self.addEventListener('fetch', (event) => {
   // Stale-While-Revalidate for schedule.json & calendar.json
   const swrAsset = SWR_DATA_PATHNAMES.get(url.pathname);
   if (swrAsset) {
+    const networkPromise = caches.open(CACHE_VERSION).then((cache) =>
+      fetch(request)
+        .then((response) => {
+          if (isValidCacheableResponse(response)) {
+            cache.put(swrAsset, response.clone());
+          }
+          return response;
+        })
+        .catch(() => null)
+    );
+    event.waitUntil(networkPromise);
     event.respondWith(
       caches.open(CACHE_VERSION).then((cache) =>
-        cache.match(swrAsset).then((cached) => {
-          const networkPromise = fetch(request)
-            .then((response) => {
-              if (isValidCacheableResponse(response)) {
-                cache.put(swrAsset, response.clone());
-              }
-              return response;
-            })
-            .catch(() => cached);
-
-          return cached || networkPromise;
-        })
+        cache.match(swrAsset).then((cached) => cached || networkPromise)
       )
     );
     return;
