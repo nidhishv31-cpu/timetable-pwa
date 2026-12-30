@@ -2250,7 +2250,15 @@ html[data-theme="glass"] body {
 }
 
 /* Primary Frosted Glass Capsules (1px crisp specular rim + soft diffusion) */
-[data-theme="glass"] .status-card,
+[data-theme="glass"] .status-card {
+  background: var(--glass-surface-grad);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid var(--glass-rim);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Scrolling Glass list/grid cards skip backdrop-filter for smooth 120Hz scrolling on iOS */
 [data-theme="glass"] .class-card,
 [data-theme="glass"] .course-card,
 [data-theme="glass"] .att-summary-card,
@@ -2259,8 +2267,6 @@ html[data-theme="glass"] body {
 [data-theme="glass"] .cal-event-card,
 [data-theme="glass"] .week-grid-card {
   background: var(--glass-surface-grad);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-rim);
   box-shadow: var(--shadow-sm);
 }
@@ -2939,23 +2945,18 @@ select {
   }
 }
 
-/* Disable contain inside Glass cards so iOS WebKit never clips backdrop-filter */
-[data-theme="glass"] .class-card,
-[data-theme="glass"] .course-card,
-[data-theme="glass"] .week-grid-card {
-  contain: none;
+/* Modern Web Guidance: defer off-screen layout/paint for below-the-fold list cards */
+.cal-event-card,
+.course-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 72px;
 }
 
-[data-theme="glass"] .status-card,
-[data-theme="glass"] .class-card,
-[data-theme="glass"] .course-card,
-[data-theme="glass"] .att-summary-card,
-[data-theme="glass"] .cal-grid-card,
-[data-theme="glass"] .cal-kpi-card,
-[data-theme="glass"] .cal-event-card,
-[data-theme="glass"] .week-grid-card {
-  -webkit-backdrop-filter: blur(12px) saturate(135%);
-  backdrop-filter: blur(12px) saturate(135%);
+@supports not (content-visibility: auto) {
+  .cal-event-card,
+  .course-card {
+    contain: layout style paint;
+  }
 }
 
 /* 6.9" iPhone 16 Pro Max viewport tuning (>= 430px wide) */
@@ -3014,8 +3015,8 @@ select {
   margin-top: 10px;
   padding: 12px 14px;
   border-radius: var(--radius-md);
-  background: var(--surface-inset);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
 }
 
 .policy-fact {
@@ -3054,8 +3055,8 @@ select {
   gap: 12px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background: var(--surface-inset);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
 }
 
 .planner-course {
@@ -3099,8 +3100,8 @@ select {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background: var(--surface-inset);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
 }
 
 .ese-head {
@@ -3126,8 +3127,8 @@ select {
   gap: 6px;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
   font-size: var(--text-xs);
 }
 

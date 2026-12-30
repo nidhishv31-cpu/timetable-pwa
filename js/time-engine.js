@@ -133,8 +133,28 @@ export function validateCalendar(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error('Invalid calendar payload');
   }
-  if (!data.meta || !data.semesters || !data.days || typeof data.days !== 'object') {
+  if (
+    !data.meta ||
+    !data.semesters ||
+    typeof data.semesters !== 'object' ||
+    Array.isArray(data.semesters) ||
+    !data.days ||
+    typeof data.days !== 'object' ||
+    Array.isArray(data.days)
+  ) {
     throw new Error('Missing calendar metadata, semesters, or days');
+  }
+  for (const sem of Object.values(data.semesters)) {
+    if (!sem || typeof sem !== 'object') continue;
+    sem.totalWorkingDays = Number.isFinite(Number(sem.totalWorkingDays))
+      ? Math.max(0, Math.round(Number(sem.totalWorkingDays)))
+      : 0;
+    sem.classDays = Number.isFinite(Number(sem.classDays))
+      ? Math.max(0, Math.round(Number(sem.classDays)))
+      : 0;
+    sem.ciaDays = Number.isFinite(Number(sem.ciaDays))
+      ? Math.max(0, Math.round(Number(sem.ciaDays)))
+      : 0;
   }
   return data;
 }
@@ -717,6 +737,19 @@ export function getMonthShortLabel(ym) {
   return SHORT_MONTHS[m - 1];
 }
 
+const sortedDatesCache = new WeakMap();
+const semesterStatsCache = new WeakMap();
+const semesterHighlightsCache = new WeakMap();
+
+function getSortedCalendarDates(calendar) {
+  let sorted = sortedDatesCache.get(calendar);
+  if (!sorted) {
+    sorted = Object.keys(calendar.days).sort();
+    sortedDatesCache.set(calendar, sorted);
+  }
+  return sorted;
+}
+
 export function getCalendarDay(calendar, isoDate) {
   if (!calendar || !calendar.days || !isoDate) return null;
   return calendar.days[isoDate] || null;
@@ -724,8 +757,7 @@ export function getCalendarDay(calendar, isoDate) {
 
 export function getDefaultSemesterKey(calendar, isoDate) {
   if (!calendar || !calendar.semesters) return 'even';
-  // If we're past Odd Sem exams (after Dec 15, 2026), default to Even Sem 2027
-  if (isoDate >= '2026-12-15') return 'even';
+  if (isoDate >= '2026-12-15' || !calendar.semesters.odd) return 'even';
   return 'odd';
 }
 
@@ -738,6 +770,13 @@ export function getDefaultMonthForSemester(calendar, semKey, isoDate) {
 }
 
 export function getSemesterStats(calendar, semKey) {
+  let bySem = semesterStatsCache.get(calendar);
+  if (!bySem) {
+    bySem = new Map();
+    semesterStatsCache.set(calendar, bySem);
+  }
+  if (bySem.has(semKey)) return bySem.get(semKey);
+
   const sem = calendar.semesters[semKey];
   const entries = Object.entries(calendar.days).filter(([, v]) => v.sem === semKey);
   const holidayDates = entries.filter(([, v]) => v.type === 'holiday' || v.eventType === 'holiday');
@@ -745,7 +784,7 @@ export function getSemesterStats(calendar, semKey) {
   const ciaSet = new Set(entries.filter(([, v]) => v.type === 'cia').map(([, v]) => v.label));
   const satClasses = entries.filter(([, v]) => Boolean(v.follows)).length;
 
-  return {
+  const result = {
     totalWorkingDays: sem.totalWorkingDays,
     classDays: sem.classDays,
     ciaDays: sem.ciaDays,
@@ -754,6 +793,8 @@ export function getSemesterStats(calendar, semKey) {
     festCount: festSet.size,
     satClasses
   };
+  bySem.set(semKey, result);
+  return result;
 }
 
 /**
@@ -761,8 +802,15 @@ export function getSemesterStats(calendar, semKey) {
  * (CIAs, exams, holidays, campus fests, deadlines, and working Saturdays).
  */
 export function buildSemesterHighlights(calendar, semKey) {
+  let bySem = semesterHighlightsCache.get(calendar);
+  if (!bySem) {
+    bySem = new Map();
+    semesterHighlightsCache.set(calendar, bySem);
+  }
+  if (bySem.has(semKey)) return bySem.get(semKey);
+
   const raw = [];
-  const sortedDates = Object.keys(calendar.days).sort();
+  const sortedDates = getSortedCalendarDates(calendar);
 
   for (const iso of sortedDates) {
     const entry = calendar.days[iso];
@@ -830,6 +878,7 @@ export function buildSemesterHighlights(calendar, semKey) {
     }
   }
 
+  bySem.set(semKey, merged);
   return merged;
 }
 
@@ -838,7 +887,7 @@ export function buildSemesterHighlights(calendar, semKey) {
  */
 export function getNextCalendarMilestone(calendar, isoDate) {
   if (!calendar || !calendar.days || !isoDate) return null;
-  const sortedDates = Object.keys(calendar.days).sort();
+  const sortedDates = getSortedCalendarDates(calendar);
   for (const iso of sortedDates) {
     if (iso < isoDate) continue;
     const entry = calendar.days[iso];

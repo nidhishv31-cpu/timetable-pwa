@@ -61,15 +61,41 @@ const attendanceStore = createAttendanceStore();
 const cloudSync = createCloudSync({
   attendanceStore,
   prefsStore: store,
-  onStatusChange: () => {
-    if (appState.sheet && appState.sheet.type === 'settings') {
+  onStatusChange: (status) => {
+    if (!appState.sheet || appState.sheet.type !== 'settings') return;
+    const badgeEl = document.getElementById('cloud-sync-badge');
+    const msgEl = document.getElementById('cloud-sync-msg');
+    const currentHasUser = Boolean(sheetDialogEl.querySelector('[data-action="cloud-sign-out"]'));
+    const nextHasUser = Boolean(status && status.user);
+    // Only rebuild the whole Settings sheet when auth state flips between signed-in / signed-out
+    if (currentHasUser !== nextHasUser || !badgeEl || !msgEl) {
       renderSheet();
+      return;
     }
+    const label =
+      status.state === 'synced'
+        ? 'Synced'
+        : status.state === 'syncing'
+          ? 'Syncing…'
+          : status.state === 'offline'
+            ? 'Offline'
+            : status.state === 'error'
+              ? 'Error'
+              : 'Local';
+    badgeEl.textContent = label;
+    badgeEl.style.color =
+      status.state === 'synced'
+        ? 'var(--status-live)'
+        : status.state === 'error'
+          ? 'var(--cal-cia)'
+          : 'var(--text-tertiary)';
+    msgEl.textContent = status.message || '';
   }
 });
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const SAFE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_TABS = new Set(['today', 'week', 'calendar', 'courses']);
 
 const appState = {
   schedule: null,
@@ -92,6 +118,8 @@ const appState = {
   swStatus: 'Checking offline cache…',
   lastRenderedTab: null,
   lastLiveMinuteKey: null,
+  lastGradStart: null,
+  lastGradEnd: null,
   courseDaysMap: new Map(),   // Precomputed on schedule load
   weekCellLookup: new Map(),  // Keyed by `${dayKey}:${slotId}` (no DOM JSON payloads)
   liveTimerId: null,
@@ -175,8 +203,14 @@ function applyThemeAndAtmosphere(clock) {
 
   const atmo = computeAtmosphere(clock.minutes, resolved);
   const root = document.documentElement.style;
-  root.setProperty('--hero-grad-start', atmo.startColor);
-  root.setProperty('--hero-grad-end', atmo.endColor);
+  if (appState.lastGradStart !== atmo.startColor) {
+    root.setProperty('--hero-grad-start', atmo.startColor);
+    appState.lastGradStart = atmo.startColor;
+  }
+  if (appState.lastGradEnd !== atmo.endColor) {
+    root.setProperty('--hero-grad-end', atmo.endColor);
+    appState.lastGradEnd = atmo.endColor;
+  }
 
   const metaColor =
     resolved === 'glass'
@@ -1593,6 +1627,9 @@ function renderTabBar(force = false) {
 
 function openSheet(sheetConfig) {
   appState.sheet = sheetConfig;
+  if (sheetConfig && sheetConfig.type === 'settings') {
+    cloudSync.prewarm();
+  }
   renderSheet();
   requestAnimationFrame(() => {
     sheetBackdropEl.classList.add('is-open');
@@ -1714,7 +1751,7 @@ function renderSheet() {
       <div class="sheet-section">
         <div class="sheet-label">
           <span>Cloud Sync (Firestore)</span>
-          <span class="mono" style="font-size:var(--text-xs);color:${
+          <span id="cloud-sync-badge" class="mono" style="font-size:var(--text-xs);color:${
             cloudSync.getStatus().state === 'synced'
               ? 'var(--status-live)'
               : cloudSync.getStatus().state === 'error'
@@ -1736,9 +1773,9 @@ function renderSheet() {
           cloudSync.getStatus().user
             ? `
               <p class="sheet-helper" style="margin-top:0;margin-bottom:8px">
-                Signed in as <strong>${escapeHtml(cloudSync.getStatus().user.email)}</strong> · ${escapeHtml(
+                Signed in as <strong>${escapeHtml(cloudSync.getStatus().user.email)}</strong> · <span id="cloud-sync-msg">${escapeHtml(
                   cloudSync.getStatus().message
-                )}
+                )}</span>
               </p>
               <div class="btn-row" style="margin-top:0">
                 <button type="button" class="btn-secondary" style="flex:1" data-action="cloud-sync-now">
@@ -1754,7 +1791,7 @@ function renderSheet() {
               <button type="button" class="btn-primary btn-full" data-action="cloud-sign-in">
                 <span>Sign in with Google to Sync</span>
               </button>
-              <p class="sheet-helper">${escapeHtml(cloudSync.getStatus().message)} · Syncs attendance, marks, notes &amp; theme in real time (Mumbai region).</p>
+              <p class="sheet-helper"><span id="cloud-sync-msg">${escapeHtml(cloudSync.getStatus().message)}</span> · Syncs attendance, marks, notes &amp; theme in real time (Mumbai region).</p>
             `
         }
       </div>
@@ -1941,6 +1978,11 @@ function renderSheet() {
           : c.projectedPct < 65
             ? 'att-band-pill--danger'
             : 'att-band-pill--warn';
+        const pctToneCls = c.meetsTarget
+          ? ''
+          : c.projectedPct < 65
+            ? ' planner-pct--danger'
+            : ' planner-pct--warn';
         return `
           <div class="planner-row">
             <div class="planner-course">
@@ -1948,7 +1990,7 @@ function renderSheet() {
               <span class="planner-sub">${escapeHtml(c.title)} · skip ${c.skipHrs}h</span>
             </div>
             <div class="planner-impact">
-              <span class="mono planner-pct">${escapeHtml(curStr)} → ${escapeHtml(projStr)}</span>
+              <span class="mono planner-pct${pctToneCls}">${escapeHtml(curStr)} → ${escapeHtml(projStr)}</span>
               <span class="att-band-pill ${toneCls}">${escapeHtml(c.band.shortLabel)}</span>
             </div>
           </div>
@@ -2582,12 +2624,16 @@ function renderApp() {
   }
 }
 
-function scheduleNextMinuteTick() {
+function stopMinuteTick() {
   if (appState.liveTimerId !== null) {
     window.clearTimeout(appState.liveTimerId);
     appState.liveTimerId = null;
   }
-  if (!appState.schedule) return;
+}
+
+function scheduleNextMinuteTick() {
+  stopMinuteTick();
+  if (!appState.schedule || document.visibilityState === 'hidden') return;
 
   const clock = getClockNow(appState.schedule.meta.timezone, null);
   // Wake up cleanly 250ms after the next minute boundary (zero wasted 15s repaints)
@@ -2627,7 +2673,7 @@ document.addEventListener('click', (event) => {
 
   if (action === 'switch-tab') {
     const nextTab = target.dataset.tab;
-    if (nextTab && nextTab !== appState.activeTab) {
+    if (nextTab && VALID_TABS.has(nextTab) && nextTab !== appState.activeTab) {
       appState.activeTab = nextTab;
       renderApp();
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -2763,13 +2809,14 @@ document.addEventListener('click', (event) => {
 
   if (action === 'share-attendance') {
     const attState = attendanceStore.getState();
-    const overall = computeOverallAttendance(
+    const clock = getClockNow(appState.schedule.meta.timezone, store.getState().previewMinutes);
+    const text = buildShareSummaryText(
       appState.schedule,
       appState.calendar,
       attState,
-      store.getState().labBatch
+      store.getState().labBatch,
+      clock.isoDate
     );
-    const text = buildShareSummaryText(overall, appState.schedule);
     if (navigator.share) {
       navigator
         .share({ title: 'SASTRA Attendance Summary', text })
@@ -2889,7 +2936,7 @@ document.addEventListener('click', (event) => {
         document.body.appendChild(a);
         a.click();
         a.remove();
-        URL.revokeObjectURL(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         showToast('Exported sastra-even-sem-2027.ics');
       })
       .catch(() => {
@@ -2908,7 +2955,7 @@ document.addEventListener('click', (event) => {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     appState.backupMessage = 'Backup downloaded (timetable-attendance-even2027.json).';
     renderSheet();
     return;
@@ -3080,6 +3127,7 @@ document.addEventListener('click', (event) => {
 
   if (action === 'apply-sw-update') {
     if (appState.waitingSw) {
+      userTriggeredSwUpdate = true;
       appState.waitingSw.postMessage({ type: 'SKIP_WAITING' });
     } else {
       window.location.reload();
@@ -3109,7 +3157,8 @@ document.addEventListener('click', (event) => {
   }
 });
 
-// rAF-throttled live preview during drag; persists to localStorage on release ('change')
+// rAF-throttled fast-path preview during drag (only updates theme, readout & header — no full-page rebuild);
+// full view + localStorage persistence commit on slider release ('change').
 sheetDialogEl.addEventListener('input', (event) => {
   if (event.target && event.target.id === 'time-preview-slider') {
     const mins = Number(event.target.value);
@@ -3124,8 +3173,14 @@ sheetDialogEl.addEventListener('input', (event) => {
     if (appState.sliderRafId === null) {
       appState.sliderRafId = window.requestAnimationFrame(() => {
         appState.sliderRafId = null;
-        if (appState.pendingSliderMinutes !== null) {
-          store.setPreviewMinutes(appState.pendingSliderMinutes, { persist: false });
+        if (appState.pendingSliderMinutes !== null && appState.schedule) {
+          const previewClock = getClockNow(appState.schedule.meta.timezone, appState.pendingSliderMinutes);
+          const { atmo } = applyThemeAndAtmosphere(previewClock);
+          renderHeader(appState.schedule, previewClock, atmo);
+          const readout = document.getElementById('preview-readout');
+          if (readout) {
+            readout.textContent = `${previewClock.timeLabel} · ${atmo.periodLabel}`;
+          }
         }
       });
     }
@@ -3157,8 +3212,15 @@ sheetDialogEl.addEventListener('change', (event) => {
     return;
   }
   if (event.target && event.target.id === 'att-import-file') {
-    const file = event.target.files && event.target.files[0];
+    const inputEl = event.target;
+    const file = inputEl.files && inputEl.files[0];
+    inputEl.value = '';
     if (!file) return;
+    if (file.size > 262144) {
+      appState.backupMessage = 'Backup file exceeds 256 KB limit.';
+      renderSheet();
+      return;
+    }
     file
       .text()
       .then((txt) => {
@@ -3235,6 +3297,14 @@ viewEl.addEventListener(
     swipeStartX = event.touches[0].clientX;
     swipeStartY = event.touches[0].clientY;
     swipeActive = true;
+  },
+  { passive: true }
+);
+
+viewEl.addEventListener(
+  'touchcancel',
+  () => {
+    swipeActive = false;
   },
   { passive: true }
 );
@@ -3334,6 +3404,7 @@ attendanceStore.subscribe(() => {
    ========================================================================== */
 
 let refreshingForSw = false;
+let userTriggeredSwUpdate = false;
 
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) {
@@ -3342,7 +3413,7 @@ async function registerServiceWorker() {
   }
   try {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshingForSw) return;
+      if (!userTriggeredSwUpdate || refreshingForSw) return;
       refreshingForSw = true;
       window.location.reload();
     });
@@ -3441,6 +3512,10 @@ async function init() {
     checkDailyReminder();
 
     document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        stopMinuteTick();
+        return;
+      }
       if (document.visibilityState === 'visible') {
         if (store.getState().previewMinutes === null) {
           const nextClock = getClockNow(appState.schedule.meta.timezone, null);

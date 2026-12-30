@@ -3,8 +3,8 @@
    - Zero login wall: app works instantly offline via localStorage first.
    - When signed in with Google, syncs a single compact document users/{uid}
      to Firestore (asia-south1 Mumbai) with real-time updates & offline cache.
-   - Lazy-loads Firebase Web SDK v11.1.0 from gstatic.com so initial load
-     stays fast and 100% offline-resilient.
+   - Lazy-loads Firebase Web SDK v11.1.0 from gstatic.com with deduplicated
+     initialization, Settings pre-warm, and iOS Safari redirect fallback.
    ========================================================================== */
 
 const FIREBASE_SDK_VERSION = '11.1.0';
@@ -35,19 +35,47 @@ const OperationType = Object.freeze({
   WRITE: 'write'
 });
 
+function friendlyFirestoreMessage(code) {
+  switch (code) {
+    case 'permission-denied':
+      return 'Sync blocked by security rules. Try signing in again.';
+    case 'unauthenticated':
+      return 'Session expired. Sign in again to sync.';
+    case 'unavailable':
+    case 'deadline-exceeded':
+      return 'Offline · Changes queued';
+    case 'resource-exhausted':
+      return 'Cloud quota reached · Saved on device';
+    default:
+      return 'Could not sync right now · Saved on device';
+  }
+}
+
 function formatFirestoreError(_auth, error, operationType, path) {
-  const errInfo = {
-    code: error && typeof error.code === 'string' ? error.code : 'unknown',
-    error: error instanceof Error ? error.message : String(error),
+  const code = error && typeof error.code === 'string' ? error.code : 'unknown';
+  console.error('Firestore Error:', code, operationType, path);
+  return {
+    code,
+    userMessage: friendlyFirestoreMessage(code),
     operationType,
     path
   };
-  console.error('Firestore Error:', errInfo.code, errInfo.operationType);
-  return errInfo;
+}
+
+function getSyncedPrefsSignature(prefs) {
+  if (!prefs || typeof prefs !== 'object') return '';
+  return JSON.stringify({
+    theme: prefs.theme || 'auto',
+    glassTint: prefs.glassTint || 'slate',
+    labBatch: prefs.labBatch || 'both',
+    reminderEnabled: Boolean(prefs.reminderEnabled),
+    customVenues: prefs.customVenues || {}
+  });
 }
 
 export function createCloudSync({ attendanceStore, prefsStore, onStatusChange }) {
   let sdk = null;
+  let initPromise = null;
   let app = null;
   let auth = null;
   let db = null;
@@ -55,6 +83,8 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
   let unsubSnapshot = null;
   let pushTimer = null;
   let applyingRemote = false;
+  let hasSyncedOnce = false;
+  let lastSyncedPrefsSig = getSyncedPrefsSignature(prefsStore.getState());
   let lastStatus = {
     state: 'signed-out', // 'signed-out' | 'loading' | 'syncing' | 'synced' | 'offline' | 'error'
     user: null,
@@ -88,94 +118,118 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
 
   async function ensureInitialized() {
     if (sdk) return sdk;
-    const [appMod, authMod, fsMod] = await Promise.all([
-      import(FIREBASE_APP_URL),
-      import(FIREBASE_AUTH_URL),
-      import(FIREBASE_FIRESTORE_URL)
-    ]);
+    if (initPromise) return initPromise;
 
-    app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(FIREBASE_CONFIG);
-    auth = authMod.getAuth(app);
-    try {
-      db = fsMod.initializeFirestore(app, {
-        localCache: fsMod.persistentLocalCache()
-      }, FIREBASE_CONFIG.firestoreDatabaseId);
-    } catch {
-      db = fsMod.getFirestore(app, FIREBASE_CONFIG.firestoreDatabaseId);
-    }
+    initPromise = (async () => {
+      const [appMod, authMod, fsMod] = await Promise.all([
+        import(FIREBASE_APP_URL),
+        import(FIREBASE_AUTH_URL),
+        import(FIREBASE_FIRESTORE_URL)
+      ]);
 
-    sdk = { appMod, authMod, fsMod };
+      app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(FIREBASE_CONFIG);
+      auth = authMod.getAuth(app);
+      authMod.getRedirectResult(auth).catch(() => {});
 
-    authMod.onAuthStateChanged(auth, (user) => {
-      if (unsubSnapshot) {
-        unsubSnapshot();
-        unsubSnapshot = null;
+      try {
+        db = fsMod.initializeFirestore(
+          app,
+          {
+            localCache: fsMod.persistentLocalCache()
+          },
+          FIREBASE_CONFIG.firestoreDatabaseId
+        );
+      } catch {
+        db = fsMod.getFirestore(app, FIREBASE_CONFIG.firestoreDatabaseId);
       }
-      currentUser = user || null;
-      if (!user) {
-        setSyncHint(false);
+
+      sdk = { appMod, authMod, fsMod };
+
+      authMod.onAuthStateChanged(auth, (user) => {
+        if (unsubSnapshot) {
+          unsubSnapshot();
+          unsubSnapshot = null;
+        }
+        hasSyncedOnce = false;
+        currentUser = user || null;
+        if (!user) {
+          setSyncHint(false);
+          emit({
+            state: 'signed-out',
+            user: null,
+            message: 'Not signed in · Saved on device'
+          });
+          return;
+        }
+
+        setSyncHint(true);
         emit({
-          state: 'signed-out',
-          user: null,
-          message: 'Not signed in · Saved on device'
+          state: 'syncing',
+          user: {
+            uid: user.uid,
+            email: user.email || '',
+            displayName: user.displayName || user.email || 'Account'
+          },
+          message: 'Connecting to Firestore…'
         });
-        return;
-      }
 
-      setSyncHint(true);
-      emit({
-        state: 'syncing',
-        user: {
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || user.email || 'Account'
-        },
-        message: 'Connecting to Firestore…'
+        const docRef = fsMod.doc(db, 'users', user.uid);
+        unsubSnapshot = fsMod.onSnapshot(
+          docRef,
+          (snap) => {
+            if (!snap.exists()) {
+              hasSyncedOnce = true;
+              // First sign-in: push local data to create the user's cloud doc
+              pushNow();
+              return;
+            }
+            const data = snap.data();
+            if (!data || typeof data !== 'object') return;
+            // First connect merges offline local edits with remote; subsequent server snapshots
+            // are authoritative so deletions on another device propagate without resurrecting.
+            const authoritativeRemote =
+              hasSyncedOnce && !snap.metadata.hasPendingWrites && !snap.metadata.fromCache;
+            applyRemoteData(data, authoritativeRemote);
+            hasSyncedOnce = true;
+
+            const timeStr = new Date().toLocaleTimeString('en-US', {
+              hour: 'numeric',
+              minute: '2-digit'
+            });
+            emit({
+              state: snap.metadata.hasPendingWrites ? 'syncing' : 'synced',
+              lastSyncedAt: timeStr,
+              message: snap.metadata.hasPendingWrites
+                ? 'Syncing changes…'
+                : `Synced · ${timeStr}`
+            });
+          },
+          (err) => {
+            const msg = err && err.message ? err.message : String(err);
+            const code = err && typeof err.code === 'string' ? err.code : '';
+            if (code === 'unavailable' || msg.toLowerCase().includes('offline')) {
+              emit({
+                state: 'offline',
+                message: 'Offline · Changes queued'
+              });
+              return;
+            }
+            const info = formatFirestoreError(auth, err, OperationType.GET, `users/${user.uid}`);
+            emit({
+              state: 'error',
+              message: info.userMessage
+            });
+          }
+        );
       });
 
-      const docRef = fsMod.doc(db, 'users', user.uid);
-      unsubSnapshot = fsMod.onSnapshot(
-        docRef,
-        (snap) => {
-          if (!snap.exists()) {
-            // First sign-in: push local data to create the user's cloud doc
-            pushNow();
-            return;
-          }
-          const data = snap.data();
-          if (!data || typeof data !== 'object') return;
-          applyRemoteData(data);
-          const timeStr = new Date().toLocaleTimeString('en-US', {
-            hour: 'numeric',
-            minute: '2-digit'
-          });
-          emit({
-            state: snap.metadata.hasPendingWrites ? 'syncing' : 'synced',
-            lastSyncedAt: timeStr,
-            message: snap.metadata.hasPendingWrites
-              ? 'Syncing changes…'
-              : `Synced · ${timeStr}`
-          });
-        },
-        (err) => {
-          const msg = err && err.message ? err.message : String(err);
-          if (msg.toLowerCase().includes('offline')) {
-            emit({
-              state: 'offline',
-              message: 'Offline · Changes queued'
-            });
-            return;
-          }
-          const info = formatFirestoreError(auth, err, OperationType.GET, `users/${user.uid}`);
-          emit({
-            state: 'error',
-            message: info.error.slice(0, 80)
-          });
-        }
-      );
+      return sdk;
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
     });
 
-    return sdk;
+    return initPromise;
   }
 
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -184,13 +238,17 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     return Boolean(val && typeof val === 'object' && !Array.isArray(val));
   }
 
-  function safeObjectMerge(localObj, remoteObj) {
+  function clonePlainObj(obj) {
     const out = {};
-    if (isPlainObj(localObj)) {
-      for (const key of Object.keys(localObj)) {
-        if (!FORBIDDEN_KEYS.has(key)) out[key] = localObj[key];
-      }
+    if (!isPlainObj(obj)) return out;
+    for (const key of Object.keys(obj)) {
+      if (!FORBIDDEN_KEYS.has(key)) out[key] = obj[key];
     }
+    return out;
+  }
+
+  function safeObjectMerge(localObj, remoteObj) {
+    const out = clonePlainObj(localObj);
     if (isPlainObj(remoteObj)) {
       for (const key of Object.keys(remoteObj)) {
         if (!FORBIDDEN_KEYS.has(key)) out[key] = remoteObj[key];
@@ -221,28 +279,44 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     return merged;
   }
 
-  function applyRemoteData(data) {
+  function applyRemoteData(data, authoritativeRemote = false) {
     applyingRemote = true;
     try {
       const localAtt = attendanceStore.getState();
-      const mergedRecords = mergeRecordsByTimestamp(localAtt.records || {}, data.records || {});
       const remotePrefs = isPlainObj(data.prefs) ? data.prefs : null;
       const remoteVenues = remotePrefs && isPlainObj(remotePrefs.customVenues) ? remotePrefs.customVenues : {};
       const localVenues = prefsStore.getState().customVenues || {};
-      const mergedVenues = safeObjectMerge(localVenues, remoteVenues);
 
-      const nextPayload = {
-        version: 1,
-        targetPct: data.targetPct === 80 ? 80 : 75,
-        records: mergedRecords,
-        baselines: safeObjectMerge(localAtt.baselines, data.baselines),
-        marks: safeObjectMerge(localAtt.marks, data.marks),
-        notes: safeObjectMerge(localAtt.notes, data.notes)
-      };
-      attendanceStore.importJson(JSON.stringify(nextPayload));
+      const nextPayload = authoritativeRemote
+        ? {
+            version: 1,
+            targetPct: data.targetPct === 80 ? 80 : 75,
+            records: clonePlainObj(data.records),
+            baselines: clonePlainObj(data.baselines),
+            marks: clonePlainObj(data.marks),
+            notes: clonePlainObj(data.notes)
+          }
+        : {
+            version: 1,
+            targetPct: data.targetPct === 80 ? 80 : 75,
+            records: mergeRecordsByTimestamp(localAtt.records || {}, data.records || {}),
+            baselines: safeObjectMerge(localAtt.baselines, data.baselines),
+            marks: safeObjectMerge(localAtt.marks, data.marks),
+            notes: safeObjectMerge(localAtt.notes, data.notes)
+          };
+
+      if (typeof attendanceStore.importPayload === 'function') {
+        attendanceStore.importPayload(nextPayload);
+      } else {
+        attendanceStore.importJson(JSON.stringify(nextPayload));
+      }
 
       if (remotePrefs) {
-        const patch = { customVenues: mergedVenues };
+        const patch = {
+          customVenues: authoritativeRemote
+            ? clonePlainObj(remoteVenues)
+            : safeObjectMerge(localVenues, remoteVenues)
+        };
         if (remotePrefs.theme) patch.theme = remotePrefs.theme;
         if (remotePrefs.glassTint) patch.glassTint = remotePrefs.glassTint;
         if (remotePrefs.labBatch) patch.labBatch = remotePrefs.labBatch;
@@ -250,6 +324,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
           patch.reminderEnabled = remotePrefs.reminderEnabled;
         }
         prefsStore.batchUpdate(patch);
+        lastSyncedPrefsSig = getSyncedPrefsSignature(prefsStore.getState());
       }
     } catch {
       // Ignore malformed remote doc safely
@@ -276,7 +351,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         reminderEnabled: Boolean(prefs.reminderEnabled),
         customVenues: prefs.customVenues || {}
       },
-      updatedAt: new Date().toISOString()
+      updatedAt: sdk && sdk.fsMod ? sdk.fsMod.serverTimestamp() : new Date().toISOString()
     };
   }
 
@@ -299,12 +374,13 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
       });
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
-      if (msg.toLowerCase().includes('offline')) {
+      const code = err && typeof err.code === 'string' ? err.code : '';
+      if (code === 'unavailable' || msg.toLowerCase().includes('offline')) {
         emit({ state: 'offline', message: 'Offline · Changes queued' });
         return;
       }
       const info = formatFirestoreError(auth, err, OperationType.WRITE, path);
-      emit({ state: 'error', message: info.error.slice(0, 80) });
+      emit({ state: 'error', message: info.userMessage });
     }
   }
 
@@ -319,11 +395,25 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
 
   // Subscribe to local changes so taps sync silently in the background
   attendanceStore.subscribe(() => schedulePush());
-  prefsStore.subscribe(() => schedulePush());
+  prefsStore.subscribe((nextPrefs) => {
+    const nextSig = getSyncedPrefsSignature(nextPrefs);
+    if (nextSig === lastSyncedPrefsSig) return; // Ignore local-only previewMinutes drags
+    lastSyncedPrefsSig = nextSig;
+    schedulePush();
+  });
 
   return {
     getStatus() {
       return lastStatus;
+    },
+
+    /**
+     * Pre-loads Firebase SDK modules in the background (e.g., when opening Settings)
+     * so tapping Sign In preserves Safari's transient user activation for popups.
+     */
+    prewarm() {
+      if (sdk || initPromise || navigator.onLine === false) return;
+      ensureInitialized().catch(() => {});
     },
 
     /**
@@ -352,14 +442,22 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
           return;
         }
         emit({ state: 'loading', message: 'Opening Google Sign-In…' });
-        const { authMod } = await ensureInitialized();
+        const { authMod } = sdk || (await ensureInitialized());
         const provider = new authMod.GoogleAuthProvider();
-        await authMod.signInWithPopup(auth, provider);
+        try {
+          await authMod.signInWithPopup(auth, provider);
+        } catch (popupErr) {
+          const pCode = popupErr && popupErr.code ? popupErr.code : '';
+          if (pCode === 'auth/popup-blocked') {
+            emit({ state: 'loading', message: 'Redirecting to Google Sign-In…' });
+            await authMod.signInWithRedirect(auth, provider);
+            return;
+          }
+          throw popupErr;
+        }
       } catch (err) {
         const code = err && err.code ? err.code : '';
-        if (code === 'auth/popup-blocked') {
-          emit({ state: 'error', message: 'Popup blocked. Allow popups in Safari & try again.' });
-        } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
           emit({ state: 'signed-out', message: 'Sign-in cancelled · Saved on device' });
         } else if (code === 'auth/unauthorized-domain') {
           emit({ state: 'error', message: 'Domain not authorized in Firebase Auth.' });

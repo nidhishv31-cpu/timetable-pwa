@@ -7,7 +7,7 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://lh3.googleusercontent.com; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.gstatic.com https://apis.google.com https://timetable-ece69.firebaseapp.com; frame-src 'self' https://timetable-ece69.firebaseapp.com https://accounts.google.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/11.1.0/ https://apis.google.com/js/; worker-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.gstatic.com https://apis.google.com https://timetable-ece69.firebaseapp.com; frame-src 'self' https://timetable-ece69.firebaseapp.com https://accounts.google.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
   >
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#FFF0E3" id="meta-theme-color">
@@ -23,29 +23,42 @@
   <title>Timetable · Section E</title>
 
   <!-- External render-blocking theme bootstrap (strict CSP compliant, zero FOUC) -->
-  <script src="./js/theme-init.js?v=21"></script>
+  <script src="./js/theme-init.js"></script>
 
   <!-- Preload critical data & ES modules to eliminate network waterfall -->
   <link rel="preload" href="./schedule.json" as="fetch" crossorigin="anonymous">
   <link rel="preload" href="./calendar.json" as="fetch" crossorigin="anonymous">
-  <link rel="modulepreload" href="./js/app.js?v=21">
+  <link rel="modulepreload" href="./js/app.js">
   <link rel="modulepreload" href="./js/store.js">
   <link rel="modulepreload" href="./js/attendance.js">
   <link rel="modulepreload" href="./js/firebase-sync.js">
   <link rel="modulepreload" href="./js/time-engine.js">
   <link rel="modulepreload" href="./js/icons.js">
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=21">
-  <link rel="stylesheet" href="./styles/app.css?v=21">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/app.css">
 </head>
 <body>
   <div class="app-shell" id="app-shell">
     <header class="atmo-header atmo-header--today" id="atmo-header"></header>
-    <main class="view-container" id="view-container" aria-live="polite"></main>
+    <main class="view-container" id="view-container"></main>
   </div>
 
   <nav class="tab-bar" aria-label="Primary navigation">
-    <div class="tab-bar-inner" id="tab-bar"></div>
+    <div class="tab-bar-inner" id="tab-bar">
+      <button type="button" class="tab-btn" data-action="switch-tab" data-tab="today" aria-current="page">
+        <span>Today</span>
+      </button>
+      <button type="button" class="tab-btn" data-action="switch-tab" data-tab="week" aria-current="false">
+        <span>Week</span>
+      </button>
+      <button type="button" class="tab-btn" data-action="switch-tab" data-tab="calendar" aria-current="false">
+        <span>Calendar</span>
+      </button>
+      <button type="button" class="tab-btn" data-action="switch-tab" data-tab="courses" aria-current="false">
+        <span>Courses</span>
+      </button>
+    </div>
   </nav>
 
   <!-- Shared Modal Bottom Sheet -->
@@ -59,6 +72,6 @@
     aria-hidden="true"
   ></section>
 
-  <script type="module" src="./js/app.js?v=21"></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>

@@ -18,6 +18,12 @@ const SAFE_KEY_RE = /^\d{4}-\d{2}-\d{2}\|[A-Z0-9]{2,16}\|[0-9-]{1,12}$/;
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const VALID_STATUSES = new Set(['present', 'absent', 'cancelled']);
 const VALID_TARGETS = [75, 80];
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
+
+function sanitizeNoteText(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(CONTROL_AND_BIDI_RE, '').trim().slice(0, 80);
+}
 
 export function isAttendanceDateAllowed(isoDate) {
   return typeof isoDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(isoDate) && isoDate >= SEMESTER_START_ISO;
@@ -142,7 +148,7 @@ function sanitizeNotes(raw) {
     const items = [];
     for (const item of list.slice(0, 20)) {
       if (!item || typeof item !== 'object') continue;
-      const text = typeof item.text === 'string' ? item.text.trim().slice(0, 80) : '';
+      const text = sanitizeNoteText(item.text);
       if (!text) continue;
       const id =
         typeof item.id === 'string' && /^[a-z0-9_-]{3,24}$/i.test(item.id)
@@ -380,17 +386,24 @@ export function createAttendanceStore() {
       );
     },
 
-    importJson(rawText) {
-      if (typeof rawText !== 'string' || rawText.length > 262144) {
-        throw new Error('Import payload exceeds 256 KB limit.');
-      }
-      const parsed = JSON.parse(rawText);
-      const clean = sanitizePayload(parsed);
+    importPayload(rawObj) {
+      const clean = sanitizePayload(rawObj);
       if (JSON.stringify(clean) === JSON.stringify(state)) {
         return state;
       }
       commit(clean);
       return clean;
+    },
+
+    importJson(rawText) {
+      if (typeof rawText !== 'string' || rawText.length > 262144) {
+        throw new Error('Import payload exceeds 256 KB limit.');
+      }
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Invalid attendance backup payload.');
+      }
+      return this.importPayload(parsed);
     },
 
     exportSyncCode() {
@@ -414,7 +427,9 @@ export function createAttendanceStore() {
         throw new Error('Sync code exceeds maximum allowed length.');
       }
       const body = trimmed.startsWith('TT1-') ? trimmed.slice(4) : trimmed;
-      const padded = body.replace(/-/g, '+').replace(/_/g, '/');
+      const base64 = body.replace(/-/g, '+').replace(/_/g, '/');
+      const padLen = (4 - (base64.length % 4)) % 4;
+      const padded = base64 + '='.repeat(padLen);
       const bin = atob(padded);
       const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
       const json = new TextDecoder().decode(bytes);
@@ -422,18 +437,16 @@ export function createAttendanceStore() {
         throw new Error('Decoded sync payload exceeds 256 KB limit.');
       }
       const parsed = JSON.parse(json);
-      const clean = sanitizePayload({
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Invalid sync code payload.');
+      }
+      return this.importPayload({
         targetPct: parsed.t ?? parsed.targetPct,
         records: parsed.r ?? parsed.records,
         baselines: parsed.b ?? parsed.baselines,
         marks: parsed.m ?? parsed.marks,
         notes: parsed.n ?? parsed.notes
       });
-      if (JSON.stringify(clean) === JSON.stringify(state)) {
-        return state;
-      }
-      commit(clean);
-      return clean;
     },
 
     setCourseMarks(courseCode, rawMarks) {
@@ -455,7 +468,7 @@ export function createAttendanceStore() {
 
     addCourseNote(courseCode, rawText) {
       if (!SAFE_CODE_RE.test(courseCode)) return;
-      const text = String(rawText || '').trim().slice(0, 80);
+      const text = sanitizeNoteText(String(rawText || ''));
       if (!text) return;
       const nextNotes = { ...(state.notes || {}) };
       const existing = Array.isArray(nextNotes[courseCode]) ? nextNotes[courseCode] : [];
@@ -586,40 +599,27 @@ export function computeSemesterCourseTotals(schedule, calendar, labBatch = 'both
   return totals;
 }
 
-/**
- * Computes full attendance metrics & SASTRA bunks-left breakdown for a single course.
- */
-export function computeCourseAttendance(courseCode, schedule, calendar, attendanceState, labBatch = 'both') {
-  const course = schedule.courses[courseCode];
-  const semTotals = computeSemesterCourseTotals(schedule, calendar, labBatch);
-  const scheduledSemHours = semTotals[courseCode] || 0;
-  const baseline = (attendanceState.baselines && attendanceState.baselines[courseCode]) || {
-    attended: 0,
-    conducted: 0
-  };
+const overallAttendanceCache = new WeakMap();
+const ciaWindowsCache = new WeakMap();
+const evenWorkingDaysCache = new WeakMap();
 
+function computeCourseStatsFromLogs(courseCode, course, scheduledSemHours, baseline, targetPct, courseLogs) {
   let markedPresent = 0;
   let markedAbsent = 0;
   let markedCancelled = 0;
-  const logs = [];
 
-  for (const [key, rec] of Object.entries(attendanceState.records || {})) {
-    const parsed = parseRecordKey(key);
-    if (!isAttendanceDateAllowed(parsed.isoDate)) continue;
-    if (parsed.courseCode !== courseCode) continue;
-    logs.push({ key, ...parsed, ...rec });
-    if (rec.status === 'present') markedPresent += rec.hours;
-    else if (rec.status === 'absent') markedAbsent += rec.hours;
-    else if (rec.status === 'cancelled') markedCancelled += rec.hours;
+  for (const log of courseLogs) {
+    if (log.status === 'present') markedPresent += log.hours;
+    else if (log.status === 'absent') markedAbsent += log.hours;
+    else if (log.status === 'cancelled') markedCancelled += log.hours;
   }
-  logs.sort((a, b) => (a.isoDate < b.isoDate ? 1 : a.isoDate > b.isoDate ? -1 : 0));
+  const logs = courseLogs.slice().sort((a, b) => (a.isoDate < b.isoDate ? 1 : a.isoDate > b.isoDate ? -1 : 0));
 
   const attended = baseline.attended + markedPresent;
   const absent = (baseline.conducted - baseline.attended) + markedAbsent;
   const conducted = attended + absent;
   const pct = conducted > 0 ? (attended / conducted) * 100 : null;
 
-  const targetPct = attendanceState.targetPct || 75;
   const targetRatio = targetPct / 100;
   const sastraMinRatio = SASTRA_POLICY.minRequiredPct / 100;
 
@@ -676,10 +676,63 @@ export function computeCourseAttendance(courseCode, schedule, calendar, attendan
 }
 
 /**
- * Computes overall summary across all courses.
+ * Computes full attendance metrics & SASTRA bunks-left breakdown for a single course.
+ * Reuses the single-pass memoized overall attendance calculation when available.
+ */
+export function computeCourseAttendance(courseCode, schedule, calendar, attendanceState, labBatch = 'both') {
+  const overall = computeOverallAttendance(schedule, calendar, attendanceState, labBatch);
+  if (overall.perCourse[courseCode]) {
+    return overall.perCourse[courseCode];
+  }
+  const semTotals = computeSemesterCourseTotals(schedule, calendar, labBatch);
+  const baseline = (attendanceState.baselines && attendanceState.baselines[courseCode]) || {
+    attended: 0,
+    conducted: 0
+  };
+  return computeCourseStatsFromLogs(
+    courseCode,
+    schedule.courses[courseCode],
+    semTotals[courseCode] || 0,
+    baseline,
+    attendanceState.targetPct || 75,
+    []
+  );
+}
+
+/**
+ * Computes overall summary across all courses in a single pass over records,
+ * WeakMap-memoized per attendanceState object & labBatch.
  */
 export function computeOverallAttendance(schedule, calendar, attendanceState, labBatch = 'both') {
+  let byBatch = overallAttendanceCache.get(attendanceState);
+  if (byBatch && byBatch.has(labBatch)) {
+    const cached = byBatch.get(labBatch);
+    if (cached.schedule === schedule && cached.calendar === calendar) {
+      return cached.result;
+    }
+  }
+
   const codes = Object.keys(schedule.courses).sort();
+  const semTotals = computeSemesterCourseTotals(schedule, calendar, labBatch);
+  const targetPct = attendanceState.targetPct || 75;
+  const records = attendanceState.records || {};
+  const baselines = attendanceState.baselines || {};
+
+  // Single O(R) pass grouping valid records by courseCode
+  const logsByCourse = new Map();
+  let loggedCount = 0;
+  for (const [key, rec] of Object.entries(records)) {
+    loggedCount += 1;
+    const parsed = parseRecordKey(key);
+    if (!isAttendanceDateAllowed(parsed.isoDate)) continue;
+    let list = logsByCourse.get(parsed.courseCode);
+    if (!list) {
+      list = [];
+      logsByCourse.set(parsed.courseCode, list);
+    }
+    list.push({ key, ...parsed, ...rec });
+  }
+
   const perCourse = {};
   let totalAttended = 0;
   let totalAbsent = 0;
@@ -689,7 +742,15 @@ export function computeOverallAttendance(schedule, calendar, attendanceState, la
   let coursesAtRisk = 0;
 
   for (const code of codes) {
-    const stats = computeCourseAttendance(code, schedule, calendar, attendanceState, labBatch);
+    const baseline = baselines[code] || { attended: 0, conducted: 0 };
+    const stats = computeCourseStatsFromLogs(
+      code,
+      schedule.courses[code],
+      semTotals[code] || 0,
+      baseline,
+      targetPct,
+      logsByCourse.get(code) || []
+    );
     perCourse[code] = stats;
     totalAttended += stats.attended;
     totalAbsent += stats.absent;
@@ -702,9 +763,8 @@ export function computeOverallAttendance(schedule, calendar, attendanceState, la
   }
 
   const overallPct = totalConducted > 0 ? (totalAttended / totalConducted) * 100 : null;
-  const loggedCount = Object.keys(attendanceState.records || {}).length;
 
-  return {
+  const result = {
     perCourse,
     totalAttended,
     totalAbsent,
@@ -715,8 +775,15 @@ export function computeOverallAttendance(schedule, calendar, attendanceState, la
     band: getSastraBand(overallPct),
     coursesAtRisk,
     loggedCount,
-    targetPct: attendanceState.targetPct || 75
+    targetPct
   };
+
+  if (!byBatch) {
+    byBatch = new Map();
+    overallAttendanceCache.set(attendanceState, byBatch);
+  }
+  byBatch.set(labBatch, { schedule, calendar, result });
+  return result;
 }
 
 /**
@@ -754,19 +821,23 @@ function diffIsoDays(fromIso, toIso) {
  */
 export function getNextCiaCountdown(calendar, todayIso) {
   if (!calendar || !calendar.days) return null;
-  const groups = new Map();
-  for (const [iso, entry] of Object.entries(calendar.days)) {
-    if (entry.sem !== 'even' || entry.type !== 'cia') continue;
-    const label = entry.label || 'CIA';
-    if (!groups.has(label)) {
-      groups.set(label, { label, startIso: iso, endIso: iso });
-    } else {
-      const g = groups.get(label);
-      if (iso < g.startIso) g.startIso = iso;
-      if (iso > g.endIso) g.endIso = iso;
+  let sorted = ciaWindowsCache.get(calendar);
+  if (!sorted) {
+    const groups = new Map();
+    for (const [iso, entry] of Object.entries(calendar.days)) {
+      if (entry.sem !== 'even' || entry.type !== 'cia') continue;
+      const label = entry.label || 'CIA';
+      if (!groups.has(label)) {
+        groups.set(label, { label, startIso: iso, endIso: iso });
+      } else {
+        const g = groups.get(label);
+        if (iso < g.startIso) g.startIso = iso;
+        if (iso > g.endIso) g.endIso = iso;
+      }
     }
+    sorted = [...groups.values()].sort((a, b) => a.startIso.localeCompare(b.startIso));
+    ciaWindowsCache.set(calendar, sorted);
   }
-  const sorted = [...groups.values()].sort((a, b) => a.startIso.localeCompare(b.startIso));
   for (const g of sorted) {
     if (todayIso >= g.startIso && todayIso <= g.endIso) {
       return { ...g, daysAway: 0, isOngoing: true };
@@ -784,18 +855,26 @@ export function getNextCiaCountdown(calendar, todayIso) {
  */
 export function getUnmarkedWorkingDays(calendar, attendanceState, todayIso) {
   if (!calendar || !calendar.days || !isAttendanceDateAllowed(todayIso)) return [];
+  let workingDays = evenWorkingDaysCache.get(calendar);
+  if (!workingDays) {
+    workingDays = [];
+    for (const [iso, entry] of Object.entries(calendar.days)) {
+      if (entry.sem !== 'even' || typeof entry.wd !== 'number') continue;
+      if (isAttendanceDateAllowed(iso)) workingDays.push(iso);
+    }
+    workingDays.sort();
+    evenWorkingDaysCache.set(calendar, workingDays);
+  }
   const markedDates = new Set();
   for (const key of Object.keys((attendanceState && attendanceState.records) || {})) {
     const iso = key.slice(0, 10);
     if (isAttendanceDateAllowed(iso)) markedDates.add(iso);
   }
   const unmarked = [];
-  for (const [iso, entry] of Object.entries(calendar.days)) {
-    if (entry.sem !== 'even' || typeof entry.wd !== 'number') continue;
-    if (!isAttendanceDateAllowed(iso) || iso > todayIso) continue;
+  for (const iso of workingDays) {
+    if (iso > todayIso) break;
     if (!markedDates.has(iso)) unmarked.push(iso);
   }
-  unmarked.sort();
   return unmarked;
 }
 
