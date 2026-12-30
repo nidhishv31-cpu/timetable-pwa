@@ -34,6 +34,7 @@ import {
   computeAtmosphere,
   computeLiveStatus,
   computeWeeklyHours,
+  formatBlockLength,
   formatDurationCompact,
   formatIsoDateFull,
   formatIsoDateRange,
@@ -50,6 +51,7 @@ import {
   getMonthShortLabel,
   getNextCalendarMilestone,
   getSemesterStats,
+  parseTimeToMinutes,
   resolveSlotCourses,
   validateCalendar,
   validateSchedule
@@ -1963,7 +1965,7 @@ function renderFriendsView(schedule, clock) {
         .join(' ');
 
       const timeRange = formatTimeRange12H(item.start, item.end);
-      const durLabel = formatDurationLabel(item.startMin, item.endMin);
+      const durLabel = formatBlockLength(item.startMin, item.endMin);
 
       if (item.isSplitLab) {
         const splitSubHtml = item.courses
