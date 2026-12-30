@@ -188,6 +188,74 @@ body::before {
   transform: scale(0.96);
 }
 
+.auth-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--hero-card-bg);
+  border: 1px solid var(--hero-card-border);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.auth-pill:active {
+  transform: scale(0.96);
+}
+
+.auth-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+
+.auth-pill--signed-in {
+  color: var(--status-live);
+  border-color: color-mix(in srgb, var(--status-live) 32%, var(--hero-card-border));
+}
+
+.auth-pill--signed-in .auth-pill-dot {
+  background: var(--status-live);
+}
+
+.auth-pill--loading {
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.auth-pill--loading .auth-pill-dot {
+  background: var(--accent);
+}
+
+.auth-pill--warn {
+  color: var(--cal-cia);
+  border-color: color-mix(in srgb, var(--cal-cia) 35%, var(--hero-card-border));
+}
+
+.auth-pill--warn .auth-pill-dot {
+  background: var(--cal-cia);
+}
+
+.auth-pill--signed-out {
+  color: var(--text-secondary);
+}
+
+.auth-pill--signed-out .auth-pill-dot {
+  background: var(--text-tertiary);
+  opacity: 0.7;
+}
+
 .icon-btn {
   width: 44px;
   height: 44px;

@@ -25,6 +25,7 @@ const FIREBASE_CONFIG = Object.freeze({
 });
 
 const SYNC_HINT_KEY = 'timetable.cloudSyncEnabled.v1';
+const REDIRECT_PENDING_KEY = 'timetable.authRedirectPending.v1';
 
 const OperationType = Object.freeze({
   CREATE: 'create',
@@ -34,6 +35,31 @@ const OperationType = Object.freeze({
   GET: 'get',
   WRITE: 'write'
 });
+
+function friendlyAuthErrorMessage(error) {
+  const code = error && typeof error.code === 'string' ? error.code : '';
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in cancelled · Saved on device';
+    case 'auth/popup-blocked':
+      return 'Popup blocked by browser. Allow popups or try again.';
+    case 'auth/unauthorized-domain':
+      return 'Domain not authorized in Firebase Auth.';
+    case 'auth/network-request-failed':
+      return 'Network error during sign-in. Check your connection and try again.';
+    case 'auth/operation-not-allowed':
+      return 'Google Sign-In is not enabled for this Firebase project.';
+    case 'auth/web-storage-unsupported':
+      return 'Browser storage is blocked. Enable cookies/storage to sign in.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with a different sign-in method.';
+    case 'auth/too-many-requests':
+      return 'Too many sign-in attempts. Wait a moment and try again.';
+    default:
+      return code ? `Sign-in failed (${code}). Try again.` : 'Could not sign in right now. Try again.';
+  }
+}
 
 function friendlyFirestoreMessage(code) {
   switch (code) {
@@ -85,6 +111,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
   let pushTimer = null;
   let applyingRemote = false;
   let hasSyncedOnce = false;
+  let signingIn = false;
   let lastSyncedPrefsSig = getSyncedPrefsSignature(prefsStore.getState());
   let lastStatus = {
     state: 'signed-out', // 'signed-out' | 'loading' | 'syncing' | 'synced' | 'offline' | 'error'
@@ -117,6 +144,23 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     }
   }
 
+  function hasRedirectPending() {
+    try {
+      return window.sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function setRedirectPending(pending) {
+    try {
+      if (pending) window.sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
+      else window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   async function ensureInitialized() {
     if (sdk) return sdk;
     if (initPromise) return initPromise;
@@ -130,7 +174,21 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
 
       app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(FIREBASE_CONFIG);
       auth = authMod.getAuth(app);
-      authMod.getRedirectResult(auth).catch(() => {});
+      authMod
+        .getRedirectResult(auth)
+        .then(() => {
+          setRedirectPending(false);
+        })
+        .catch((err) => {
+          setRedirectPending(false);
+          console.error('Google Sign-In redirect error:', err);
+          if (!currentUser) {
+            emit({
+              state: 'error',
+              message: friendlyAuthErrorMessage(err)
+            });
+          }
+        });
 
       try {
         db = fsMod.initializeFirestore(
@@ -164,6 +222,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         }
 
         setSyncHint(true);
+        setRedirectPending(false);
         emit({
           state: 'syncing',
           user: {
@@ -179,6 +238,8 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
           docRef,
           (snap) => {
             if (!snap.exists()) {
+              // Avoid overwriting an existing remote doc when local cache is still empty offline
+              if (snap.metadata.fromCache) return;
               hasSyncedOnce = true;
               // First sign-in: push local data to create the user's cloud doc
               pushNow();
@@ -420,14 +481,19 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     },
 
     /**
-     * Silently reconnects on startup only if the user previously signed in.
+     * Silently reconnects on startup if the user previously signed in or is returning from redirect.
      */
     async bootstrapIfSignedIn() {
-      if (!hasSyncHint()) return;
+      const pendingRedirect = hasRedirectPending();
+      if (!hasSyncHint() && !pendingRedirect) return;
       try {
-        emit({ state: 'loading', message: 'Connecting cloud sync…' });
+        emit({
+          state: 'loading',
+          message: pendingRedirect ? 'Completing Google Sign-In…' : 'Connecting cloud sync…'
+        });
         await ensureInitialized();
       } catch {
+        setRedirectPending(false);
         emit({
           state: 'offline',
           message: 'Offline · Using device copy'
@@ -436,6 +502,12 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     },
 
     async signInWithGoogle() {
+      if (signingIn) return;
+      if (navigator.onLine === false) {
+        emit({ state: 'error', message: "You're offline. Connect to the internet to sign in." });
+        return;
+      }
+      signingIn = true;
       try {
         // Firebase Auth pre-authorizes localhost, not 127.0.0.1
         if (window.location.hostname === '127.0.0.1') {
@@ -447,11 +519,16 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         emit({ state: 'loading', message: 'Opening Google Sign-In…' });
         const { authMod } = sdk || (await ensureInitialized());
         const provider = new authMod.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
         try {
           await authMod.signInWithPopup(auth, provider);
         } catch (popupErr) {
           const pCode = popupErr && popupErr.code ? popupErr.code : '';
-          if (pCode === 'auth/popup-blocked') {
+          if (
+            pCode === 'auth/popup-blocked' ||
+            pCode === 'auth/operation-not-supported-in-this-environment'
+          ) {
+            setRedirectPending(true);
             emit({ state: 'loading', message: 'Redirecting to Google Sign-In…' });
             await authMod.signInWithRedirect(auth, provider);
             return;
@@ -459,14 +536,17 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
           throw popupErr;
         }
       } catch (err) {
+        setRedirectPending(false);
         const code = err && err.code ? err.code : '';
+        console.error('Google Sign-In error:', code || 'unknown', err);
+        if (currentUser) return;
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
           emit({ state: 'signed-out', message: 'Sign-in cancelled · Saved on device' });
-        } else if (code === 'auth/unauthorized-domain') {
-          emit({ state: 'error', message: 'Domain not authorized in Firebase Auth.' });
         } else {
-          emit({ state: 'error', message: 'Could not sign in right now. Try again.' });
+          emit({ state: 'error', message: friendlyAuthErrorMessage(err) });
         }
+      } finally {
+        signingIn = false;
       }
     },
 

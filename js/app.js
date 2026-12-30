@@ -70,38 +70,128 @@ import { icon } from './icons.js';
 
 const store = createStore();
 const attendanceStore = createAttendanceStore();
+let lastKnownAuthUid = null;
+let pendingAuthAction = null; // 'sign-in' | 'sign-out' | null
+let lastFocusedBeforeSheet = null;
+
+function getAuthDisplay(status) {
+  const s = status || { state: 'signed-out', user: null, message: 'Not signed in · Saved on device' };
+  const user = s.user || null;
+  const isSignedIn = Boolean(user);
+  const isLoading = !isSignedIn && s.state === 'loading';
+  const accountLabel = user ? user.email || user.displayName || 'Google Account' : '';
+
+  let pillLabel = 'Not signed in';
+  let pillTone = 'signed-out';
+  let pillAriaLabel = 'Not signed in. Tap to open settings and sign in';
+
+  if (isSignedIn) {
+    pillLabel = 'Signed in';
+    pillTone = s.state === 'error' ? 'warn' : 'signed-in';
+    pillAriaLabel = `Signed in as ${accountLabel}. Open settings`;
+  } else if (isLoading) {
+    const isConnecting = typeof s.message === 'string' && s.message.toLowerCase().includes('connecting');
+    pillLabel = isConnecting ? 'Connecting…' : 'Signing in…';
+    pillTone = 'loading';
+    pillAriaLabel = `${pillLabel} Open settings`;
+  }
+
+  let badgeLabel = 'Not signed in';
+  let badgeColor = 'var(--text-tertiary)';
+
+  if (isSignedIn) {
+    if (s.state === 'synced') {
+      badgeLabel = 'Signed in · Synced';
+      badgeColor = 'var(--status-live)';
+    } else if (s.state === 'syncing') {
+      badgeLabel = 'Signed in · Syncing…';
+      badgeColor = 'var(--accent)';
+    } else if (s.state === 'offline') {
+      badgeLabel = 'Signed in · Offline';
+      badgeColor = 'var(--text-tertiary)';
+    } else if (s.state === 'error') {
+      badgeLabel = 'Signed in · Sync error';
+      badgeColor = 'var(--cal-cia)';
+    } else {
+      badgeLabel = 'Signed in';
+      badgeColor = 'var(--status-live)';
+    }
+  } else if (isLoading) {
+    badgeLabel = pillLabel;
+    badgeColor = 'var(--accent)';
+  } else if (s.state === 'error') {
+    badgeLabel = 'Not signed in · Error';
+    badgeColor = 'var(--cal-cia)';
+  }
+
+  return {
+    isSignedIn,
+    isLoading,
+    accountLabel,
+    pillLabel,
+    pillTone,
+    pillAriaLabel,
+    badgeLabel,
+    badgeColor,
+    message: s.message || (isSignedIn ? 'Signed in' : 'Not signed in · Saved on device')
+  };
+}
+
+function updateHeaderAuthPill(status) {
+  const pill = document.getElementById('header-auth-pill');
+  if (!pill) return;
+  const ui = getAuthDisplay(status);
+  pill.className = `auth-pill auth-pill--${ui.pillTone}`;
+  pill.setAttribute('aria-label', ui.pillAriaLabel);
+  const textEl = pill.querySelector('.auth-pill-text');
+  if (textEl) textEl.textContent = ui.pillLabel;
+}
+
 const cloudSync = createCloudSync({
   attendanceStore,
   prefsStore: store,
   onStatusChange: (status) => {
+    const ui = getAuthDisplay(status);
+    updateHeaderAuthPill(status);
+
+    const nextUid = status && status.user ? status.user.uid : null;
+    if (nextUid && nextUid !== lastKnownAuthUid) {
+      if (pendingAuthAction === 'sign-in') {
+        showToast(`Signed in as ${ui.accountLabel}`);
+      }
+      pendingAuthAction = null;
+    } else if (!nextUid && lastKnownAuthUid) {
+      if (pendingAuthAction === 'sign-out') {
+        showToast('Signed out');
+      }
+      pendingAuthAction = null;
+    } else if (!nextUid && status && status.state === 'error' && pendingAuthAction === 'sign-in') {
+      showToast(status.message || 'Could not sign in');
+      pendingAuthAction = null;
+    } else if (!nextUid && status && status.state === 'signed-out' && pendingAuthAction === 'sign-in') {
+      pendingAuthAction = null;
+    }
+    lastKnownAuthUid = nextUid;
+
     if (!appState.sheet || appState.sheet.type !== 'settings') return;
     const badgeEl = document.getElementById('cloud-sync-badge');
     const msgEl = document.getElementById('cloud-sync-msg');
     const currentHasUser = Boolean(sheetDialogEl.querySelector('[data-action="cloud-sign-out"]'));
-    const nextHasUser = Boolean(status && status.user);
-    // Only rebuild the whole Settings sheet when auth state flips between signed-in / signed-out
-    if (currentHasUser !== nextHasUser || !badgeEl || !msgEl) {
+    const signInBtn = sheetDialogEl.querySelector('[data-action="cloud-sign-in"]');
+    const currentIsLoading = Boolean(signInBtn && signInBtn.disabled);
+    // Rebuild the Settings sheet when auth presence or loading button state flips
+    if (
+      currentHasUser !== ui.isSignedIn ||
+      currentIsLoading !== ui.isLoading ||
+      !badgeEl ||
+      !msgEl
+    ) {
       renderSheet();
       return;
     }
-    const label =
-      status.state === 'synced'
-        ? 'Synced'
-        : status.state === 'syncing'
-          ? 'Syncing…'
-          : status.state === 'offline'
-            ? 'Offline'
-            : status.state === 'error'
-              ? 'Error'
-              : 'Local';
-    badgeEl.textContent = label;
-    badgeEl.style.color =
-      status.state === 'synced'
-        ? 'var(--status-live)'
-        : status.state === 'error'
-          ? 'var(--cal-cia)'
-          : 'var(--text-tertiary)';
-    msgEl.textContent = status.message || '';
+    badgeEl.textContent = ui.badgeLabel;
+    badgeEl.style.color = ui.badgeColor;
+    msgEl.textContent = ui.message;
   }
 });
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -561,6 +651,20 @@ function renderHeader(schedule, clock, atmo) {
         </div>`
       : '';
 
+  const authUi = getAuthDisplay(cloudSync.getStatus());
+  const authPill = `
+    <button
+      type="button"
+      id="header-auth-pill"
+      class="auth-pill auth-pill--${authUi.pillTone}"
+      data-action="open-settings"
+      aria-label="${escapeHtml(authUi.pillAriaLabel)}"
+    >
+      <span class="auth-pill-dot" aria-hidden="true"></span>
+      <span class="auth-pill-text">${escapeHtml(authUi.pillLabel)}</span>
+    </button>
+  `;
+
   headerEl.innerHTML = `
     <div class="header-bar">
       <div class="header-title-group">
@@ -570,6 +674,7 @@ function renderHeader(schedule, clock, atmo) {
       <div class="header-actions">
         ${previewBadge}
         ${warmQuickBar}
+        ${authPill}
         <button type="button" class="icon-btn" data-action="open-settings" aria-label="Open settings">
           ${icon('settings', 20)}
         </button>
@@ -2186,23 +2291,32 @@ function renderTabBar(force = false) {
    ========================================================================== */
 
 function openSheet(sheetConfig) {
+  if (!appState.sheet && document.activeElement instanceof HTMLElement) {
+    lastFocusedBeforeSheet = document.activeElement;
+  }
   appState.sheet = sheetConfig;
   if (sheetConfig && sheetConfig.type === 'settings') {
     cloudSync.prewarm();
   }
   renderSheet();
+  sheetDialogEl.inert = false;
   requestAnimationFrame(() => {
     sheetBackdropEl.classList.add('is-open');
     sheetBackdropEl.setAttribute('aria-hidden', 'false');
     sheetDialogEl.classList.add('is-open');
     sheetDialogEl.setAttribute('aria-hidden', 'false');
 
-    const firstInput = sheetDialogEl.querySelector('input[type="text"]');
-    if (firstInput) firstInput.focus();
+    const firstFocusable =
+      sheetDialogEl.querySelector('input[type="text"]') ||
+      sheetDialogEl.querySelector('.sheet-close');
+    if (firstFocusable) firstFocusable.focus({ preventScroll: true });
   });
 }
 
 function closeSheet() {
+  if (document.activeElement && sheetDialogEl.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
   appState.sheet = null;
   appState.resetConfirm = false;
   appState.backupMessage = '';
@@ -2210,6 +2324,15 @@ function closeSheet() {
   sheetBackdropEl.setAttribute('aria-hidden', 'true');
   sheetDialogEl.classList.remove('is-open');
   sheetDialogEl.setAttribute('aria-hidden', 'true');
+  sheetDialogEl.inert = true;
+  if (lastFocusedBeforeSheet && lastFocusedBeforeSheet.isConnected) {
+    try {
+      lastFocusedBeforeSheet.focus({ preventScroll: true });
+    } catch {
+      // Ignore focus errors on detached/non-focusable elements
+    }
+  }
+  lastFocusedBeforeSheet = null;
 }
 
 function renderSheet() {
@@ -2341,51 +2464,49 @@ function renderSheet() {
       </div>
 
       <div class="sheet-section">
-        <div class="sheet-label">
-          <span>Cloud Sync (Firestore)</span>
-          <span id="cloud-sync-badge" class="mono" style="font-size:var(--text-xs);color:${
-            cloudSync.getStatus().state === 'synced'
-              ? 'var(--status-live)'
-              : cloudSync.getStatus().state === 'error'
-                ? 'var(--cal-cia)'
-                : 'var(--text-tertiary)'
-          }">${escapeHtml(
-            cloudSync.getStatus().state === 'synced'
-              ? 'Synced'
-              : cloudSync.getStatus().state === 'syncing'
-                ? 'Syncing…'
-                : cloudSync.getStatus().state === 'offline'
-                  ? 'Offline'
-                  : cloudSync.getStatus().state === 'error'
-                    ? 'Error'
-                    : 'Local'
-          )}</span>
-        </div>
-        ${
-          cloudSync.getStatus().user
-            ? `
-              <p class="sheet-helper" style="margin-top:0;margin-bottom:8px">
-                Signed in as <strong>${escapeHtml(cloudSync.getStatus().user.email)}</strong> · <span id="cloud-sync-msg">${escapeHtml(
-                  cloudSync.getStatus().message
-                )}</span>
-              </p>
-              <div class="btn-row" style="margin-top:0">
-                <button type="button" class="btn-secondary" style="flex:1" data-action="cloud-sync-now">
-                  ${icon('refresh', 15)}
-                  <span>Sync Now</span>
-                </button>
-                <button type="button" class="btn-secondary" style="flex:1" data-action="cloud-sign-out">
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            `
-            : `
-              <button type="button" class="btn-primary btn-full" data-action="cloud-sign-in">
-                <span>Sign in with Google to Sync</span>
-              </button>
-              <p class="sheet-helper"><span id="cloud-sync-msg">${escapeHtml(cloudSync.getStatus().message)}</span> · Syncs attendance, marks, notes &amp; theme in real time (Mumbai region).</p>
-            `
-        }
+        ${(() => {
+          const authUi = getAuthDisplay(cloudSync.getStatus());
+          return `
+            <div class="sheet-label">
+              <span>Cloud Sync (Firestore)</span>
+              <span id="cloud-sync-badge" class="mono" style="font-size:var(--text-xs);color:${authUi.badgeColor}">${escapeHtml(
+                authUi.badgeLabel
+              )}</span>
+            </div>
+            ${
+              authUi.isSignedIn
+                ? `
+                  <p class="sheet-helper" style="margin-top:0;margin-bottom:8px" role="status" aria-live="polite">
+                    Signed in as <strong>${escapeHtml(authUi.accountLabel)}</strong> · <span id="cloud-sync-msg">${escapeHtml(
+                      authUi.message
+                    )}</span>
+                  </p>
+                  <div class="btn-row" style="margin-top:0">
+                    <button type="button" class="btn-secondary" style="flex:1" data-action="cloud-sync-now">
+                      ${icon('refresh', 15)}
+                      <span>Sync Now</span>
+                    </button>
+                    <button type="button" class="btn-secondary" style="flex:1" data-action="cloud-sign-out">
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                `
+                : `
+                  <button
+                    type="button"
+                    class="btn-primary btn-full"
+                    data-action="cloud-sign-in"
+                    ${authUi.isLoading ? 'disabled' : ''}
+                  >
+                    <span>${authUi.isLoading ? 'Signing in…' : 'Sign in with Google to Sync'}</span>
+                  </button>
+                  <p class="sheet-helper" role="status" aria-live="polite"><span id="cloud-sync-msg">${escapeHtml(
+                    authUi.message
+                  )}</span> · Syncs attendance, marks, notes &amp; theme in real time (Mumbai region).</p>
+                `
+            }
+          `;
+        })()}
       </div>
 
       <div class="sheet-section">
@@ -2401,7 +2522,8 @@ function renderSheet() {
             eodMode: 'after-last'
           };
           const workerUrl = prefs.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
-          const isSignedIn = Boolean(cloudSync.getStatus().user);
+          const authUi = getAuthDisplay(cloudSync.getStatus());
+          const isSignedIn = authUi.isSignedIn;
           const isActive = appState.pushSubscribed && pPrefs.enabled;
           const badgeText = caps.needsHomeScreen
             ? 'Home Screen'
@@ -2435,8 +2557,14 @@ function renderSheet() {
                   ${
                     !isSignedIn
                       ? `
-                        <button type="button" class="btn-primary btn-full" data-action="cloud-sign-in" style="margin-top:8px">
-                          <span>Sign in with Google to Enable Push</span>
+                        <button
+                          type="button"
+                          class="btn-primary btn-full"
+                          data-action="cloud-sign-in"
+                          style="margin-top:8px"
+                          ${authUi.isLoading ? 'disabled' : ''}
+                        >
+                          <span>${authUi.isLoading ? 'Signing in…' : 'Sign in with Google to Enable Push'}</span>
                         </button>
                       `
                       : `
@@ -4030,11 +4158,13 @@ document.addEventListener('click', (event) => {
   }
 
   if (action === 'cloud-sign-in') {
+    pendingAuthAction = 'sign-in';
     cloudSync.signInWithGoogle();
     return;
   }
 
   if (action === 'cloud-sign-out') {
+    pendingAuthAction = 'sign-out';
     cloudSync.signOut();
     return;
   }
@@ -4494,6 +4624,7 @@ async function init() {
       appState.activeTab = initialTab;
     }
 
+    sheetDialogEl.inert = true;
     renderApp();
     registerServiceWorker();
     scheduleNextMinuteTick();
