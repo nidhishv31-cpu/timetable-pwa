@@ -9,6 +9,16 @@
 import { createStore } from './store.js';
 import { createCloudSync } from './firebase-sync.js';
 import {
+  DEFAULT_PUSH_WORKER_URL,
+  getExistingSubscription,
+  getPushCapabilities,
+  normalizeWorkerUrl,
+  sendTestPush,
+  subscribeDevicePush,
+  syncPushPreferences,
+  unsubscribeDevicePush
+} from './push-client.js';
+import {
   SASTRA_POLICY,
   SEMESTER_START_ISO,
   buildDayAttendanceMap,
@@ -121,6 +131,9 @@ const appState = {
   toastTimerId: null,
   resetConfirm: false,
   backupMessage: '',
+  pushBusy: false,
+  pushSubscribed: false,
+  pushMessage: '',
   swStatus: 'Checking offline cache…',
   lastRenderedTab: null,
   lastLiveMinuteKey: null,
@@ -2376,19 +2389,118 @@ function renderSheet() {
       </div>
 
       <div class="sheet-section">
-        <div class="sheet-label">
-          <span>Daily 5:30 PM Reminder</span>
-          <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${
-            prefs.reminderEnabled ? 'On' : 'Off'
-          }</span>
-        </div>
-        <button type="button" class="btn-secondary btn-full" data-action="toggle-reminder" aria-pressed="${
-          Boolean(prefs.reminderEnabled)
-        }">
-          ${icon('clock', 15)}
-          <span>${prefs.reminderEnabled ? 'Disable Unmarked Reminder' : 'Enable 5:30 PM Unmarked Reminder'}</span>
-        </button>
-        <p class="sheet-helper">Reminds you on working days if today's classes haven't been marked yet (add to iPhone Home Screen for alerts).</p>
+        ${(() => {
+          const caps = getPushCapabilities();
+          const pPrefs = prefs.pushPrefs || {
+            enabled: false,
+            nextClass: true,
+            leadMinutes: 10,
+            freeGap: true,
+            bothFree: true,
+            eodCheckIn: true,
+            eodMode: 'after-last'
+          };
+          const workerUrl = prefs.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
+          const isSignedIn = Boolean(cloudSync.getStatus().user);
+          const isActive = appState.pushSubscribed && pPrefs.enabled;
+          const badgeText = caps.needsHomeScreen
+            ? 'Home Screen'
+            : isActive
+              ? 'Active'
+              : 'Off';
+          const badgeColor = isActive ? 'var(--status-live)' : 'var(--text-tertiary)';
+
+          return `
+            <div class="sheet-label">
+              <span>Push Notifications</span>
+              <span class="mono" style="font-size:var(--text-xs);color:${badgeColor}">${escapeHtml(badgeText)}</span>
+            </div>
+            ${
+              caps.needsHomeScreen
+                ? `<p class="sheet-helper" style="margin-top:0">Open Timetable from your <strong>iPhone Home Screen</strong> icon to enable Lock Screen push notifications.</p>`
+                : `
+                  <div class="push-worker-row">
+                    <input
+                      type="url"
+                      id="push-worker-url-input"
+                      class="venue-input"
+                      placeholder="https://timetable-push.your-name.workers.dev"
+                      value="${escapeHtml(workerUrl)}"
+                      autocomplete="off"
+                      spellcheck="false"
+                      aria-label="Cloudflare Worker URL"
+                    >
+                    <button type="button" class="btn-secondary" data-action="save-push-worker-url">Save</button>
+                  </div>
+                  ${
+                    !isSignedIn
+                      ? `
+                        <button type="button" class="btn-primary btn-full" data-action="cloud-sign-in" style="margin-top:8px">
+                          <span>Sign in with Google to Enable Push</span>
+                        </button>
+                      `
+                      : `
+                        <div class="btn-row" style="margin-top:8px">
+                          <button
+                            type="button"
+                            class="${isActive ? 'btn-secondary' : 'btn-primary'}"
+                            style="flex:1"
+                            data-action="toggle-push-sub"
+                            ${appState.pushBusy ? 'disabled' : ''}
+                          >
+                            ${icon('clock', 15)}
+                            <span>${
+                              appState.pushBusy
+                                ? 'Working…'
+                                : isActive
+                                  ? 'Disable Push'
+                                  : 'Enable Push Notifications'
+                            }</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="btn-secondary"
+                            data-action="send-test-push"
+                            ${!isActive || appState.pushBusy ? 'disabled' : ''}
+                          >
+                            <span>Send Test</span>
+                          </button>
+                        </div>
+                      `
+                  }
+                  <div class="push-toggle-grid" role="group" aria-label="Notification alert types">
+                    <button type="button" class="push-chip" data-action="toggle-push-pref" data-key="nextClass" aria-pressed="${Boolean(pPrefs.nextClass)}">
+                      <span>Next Class</span>
+                    </button>
+                    <button type="button" class="push-chip" data-action="toggle-push-pref" data-key="freeGap" aria-pressed="${Boolean(pPrefs.freeGap)}">
+                      <span>Free Gaps</span>
+                    </button>
+                    <button type="button" class="push-chip" data-action="toggle-push-pref" data-key="bothFree" aria-pressed="${Boolean(pPrefs.bothFree)}">
+                      <span>Both Free · Sanjana</span>
+                    </button>
+                    <button type="button" class="push-chip" data-action="toggle-push-pref" data-key="eodCheckIn" aria-pressed="${Boolean(pPrefs.eodCheckIn)}">
+                      <span>End-of-Day Check-in</span>
+                    </button>
+                  </div>
+                  <div class="push-subrow">
+                    <div class="segmented" role="group" aria-label="Class heads-up lead time" style="flex:1">
+                      <button type="button" class="segmented-btn" data-action="set-push-lead" data-value="5" aria-pressed="${pPrefs.leadMinutes === 5}">5 min</button>
+                      <button type="button" class="segmented-btn" data-action="set-push-lead" data-value="10" aria-pressed="${pPrefs.leadMinutes !== 5}">10 min</button>
+                    </div>
+                    <div class="segmented" role="group" aria-label="End of day check-in time" style="flex:1">
+                      <button type="button" class="segmented-btn" data-action="set-push-eod" data-value="after-last" aria-pressed="${pPrefs.eodMode !== 'fixed'}">After Last</button>
+                      <button type="button" class="segmented-btn" data-action="set-push-eod" data-value="fixed" aria-pressed="${pPrefs.eodMode === 'fixed'}">5:15 PM</button>
+                    </div>
+                  </div>
+                  ${
+                    appState.pushMessage
+                      ? `<p class="att-backup-note">${escapeHtml(appState.pushMessage)}</p>`
+                      : '<p class="sheet-helper">Powered by Cloudflare Workers (5-min IST cron). Auto-skips holidays &amp; CIA days.</p>'
+                  }
+                `
+            }
+          `;
+        })()}
       </div>
 
       <div class="sheet-section">
@@ -3475,6 +3587,139 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  if (action === 'save-push-worker-url') {
+    const input = document.getElementById('push-worker-url-input');
+    const raw = input ? input.value : '';
+    const clean = normalizeWorkerUrl(raw);
+    if (raw.trim() && !clean) {
+      appState.pushMessage = 'Enter a valid https:// Cloudflare Worker URL.';
+      renderSheet();
+      return;
+    }
+    store.setPushWorkerUrl(clean);
+    appState.pushMessage = clean ? 'Worker URL saved.' : 'Worker URL cleared.';
+    renderSheet();
+    return;
+  }
+
+  if (action === 'toggle-push-sub') {
+    if (appState.pushBusy) return;
+    const state = store.getState();
+    const input = document.getElementById('push-worker-url-input');
+    const workerUrl = normalizeWorkerUrl(
+      (input && input.value) || state.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL
+    );
+    if (workerUrl && workerUrl !== state.pushWorkerUrl) {
+      store.setPushWorkerUrl(workerUrl);
+    }
+
+    const currentlyActive = appState.pushSubscribed && state.pushPrefs && state.pushPrefs.enabled;
+    appState.pushBusy = true;
+    appState.pushMessage = currentlyActive ? 'Disabling push notifications…' : 'Enabling push notifications…';
+    renderSheet();
+
+    (async () => {
+      try {
+        const idToken = await cloudSync.getIdToken();
+        if (currentlyActive) {
+          await unsubscribeDevicePush({ workerUrl, idToken });
+          appState.pushSubscribed = false;
+          store.updatePushPrefs({ enabled: false });
+          appState.pushMessage = 'Push notifications disabled on this device.';
+          showToast('Push notifications disabled');
+        } else {
+          const prefsPayload = {
+            ...store.getState().pushPrefs,
+            enabled: true,
+            labBatch: store.getState().labBatch,
+            customVenues: store.getState().customVenues
+          };
+          await subscribeDevicePush({ workerUrl, idToken, prefs: prefsPayload });
+          appState.pushSubscribed = true;
+          store.updatePushPrefs({ enabled: true });
+          appState.pushMessage = 'Push notifications active! Tap "Send Test" to verify.';
+          showToast('Push notifications enabled');
+        }
+      } catch (err) {
+        appState.pushMessage = err && err.message ? err.message : 'Could not update push notifications.';
+      } finally {
+        appState.pushBusy = false;
+        renderSheet();
+      }
+    })();
+    return;
+  }
+
+  if (action === 'toggle-push-pref' || action === 'set-push-lead' || action === 'set-push-eod') {
+    const cur = store.getState().pushPrefs || {};
+    let patch = null;
+    if (action === 'toggle-push-pref') {
+      const key = target.dataset.key;
+      if (['nextClass', 'freeGap', 'bothFree', 'eodCheckIn'].includes(key)) {
+        patch = { [key]: !cur[key] };
+      }
+    } else if (action === 'set-push-lead') {
+      const val = Number(target.dataset.value);
+      if (val === 5 || val === 10) patch = { leadMinutes: val };
+    } else if (action === 'set-push-eod') {
+      const val = target.dataset.value;
+      if (val === 'after-last' || val === 'fixed') patch = { eodMode: val };
+    }
+    if (!patch) return;
+
+    store.updatePushPrefs(patch);
+    renderSheet();
+
+    // Sync updated preferences to Cloudflare Worker if subscribed
+    const latest = store.getState();
+    const workerUrl = latest.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
+    if (appState.pushSubscribed && latest.pushPrefs.enabled && workerUrl && cloudSync.getStatus().user) {
+      cloudSync
+        .getIdToken()
+        .then((idToken) =>
+          syncPushPreferences({
+            workerUrl,
+            idToken,
+            prefs: {
+              ...latest.pushPrefs,
+              labBatch: latest.labBatch,
+              customVenues: latest.customVenues
+            }
+          })
+        )
+        .then(() => {
+          appState.pushMessage = 'Preferences synced to push worker.';
+          renderSheet();
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+
+  if (action === 'send-test-push') {
+    if (appState.pushBusy) return;
+    const state = store.getState();
+    const workerUrl = state.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
+    appState.pushBusy = true;
+    appState.pushMessage = 'Sending test push notification…';
+    renderSheet();
+
+    (async () => {
+      try {
+        const idToken = await cloudSync.getIdToken();
+        const result = await sendTestPush({ workerUrl, idToken });
+        appState.pushMessage = `Test notification sent (${result.delivered} device${result.delivered === 1 ? '' : 's'}). Check your Lock Screen!`;
+        showToast('Test notification sent');
+      } catch (err) {
+        appState.pushMessage = err && err.message ? err.message : 'Test push failed.';
+      } finally {
+        appState.pushBusy = false;
+        renderSheet();
+      }
+    })();
+    return;
+  }
+
   if (action === 'quick-set-lab') {
     const batch = target.dataset.value;
     if (batch === 'mon-fpga' || batch === 'mon-mw') {
@@ -4244,11 +4489,34 @@ async function init() {
       }
     }
 
+    const initialTab = new URLSearchParams(window.location.search).get('tab');
+    if (initialTab && VALID_TABS.has(initialTab)) {
+      appState.activeTab = initialTab;
+    }
+
     renderApp();
     registerServiceWorker();
     scheduleNextMinuteTick();
     cloudSync.bootstrapIfSignedIn();
     checkDailyReminder();
+
+    getExistingSubscription().then((sub) => {
+      appState.pushSubscribed = Boolean(sub);
+      if (appState.sheet && appState.sheet.type === 'settings') {
+        renderSheet();
+      }
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        const data = event.data;
+        if (data && data.type === 'NAVIGATE_TAB' && VALID_TABS.has(data.tab)) {
+          appState.activeTab = data.tab;
+          closeSheet();
+          renderApp();
+        }
+      });
+    }
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {

@@ -486,6 +486,15 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     async syncNow() {
       if (!currentUser) return;
       await pushNow();
+    },
+
+    async getIdToken(forceRefresh = false) {
+      if (!currentUser) return null;
+      try {
+        return await currentUser.getIdToken(forceRefresh);
+      } catch {
+        return null;
+      }
     }
   };
 }

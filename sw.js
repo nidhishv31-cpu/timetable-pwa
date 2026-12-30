@@ -7,7 +7,7 @@
    - Guaranteed non-null Response fallbacks when offline
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v31';
+const CACHE_VERSION = 'timetable-pwa-v32';
 
 const PRECACHE_ASSETS = [
   './index.html',
@@ -21,6 +21,7 @@ const PRECACHE_ASSETS = [
   './js/store.js',
   './js/attendance.js',
   './js/firebase-sync.js',
+  './js/push-client.js',
   './js/ics-export.js',
   './js/time-engine.js',
   './js/icons.js',
@@ -189,3 +190,63 @@ self.addEventListener('fetch', (event) => {
     )
   );
 });
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Timetable',
+    body: 'You have an upcoming timetable alert.',
+    url: './?tab=today',
+    tag: 'timetable-push'
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = {
+          title: typeof parsed.title === 'string' && parsed.title ? parsed.title : payload.title,
+          body: typeof parsed.body === 'string' ? parsed.body : payload.body,
+          url: typeof parsed.url === 'string' && parsed.url.startsWith('./') ? parsed.url : './?tab=today',
+          tag: typeof parsed.tag === 'string' && parsed.tag ? parsed.tag : payload.tag
+        };
+      }
+    } catch {
+      const text = event.data.text();
+      if (text) payload.body = text;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: './icons/icon-n-192.png',
+      badge: './icons/icon-n-192.png',
+      tag: payload.tag,
+      renotify: true,
+      data: { url: payload.url }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const relUrl =
+    event.notification.data && typeof event.notification.data.url === 'string'
+      ? event.notification.data.url
+      : './?tab=today';
+  const targetUrl = new URL(relUrl, self.registration.scope).href;
+  const targetTab = new URL(targetUrl).searchParams.get('tab') || 'today';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.startsWith(self.registration.scope)) {
+          client.postMessage({ type: 'NAVIGATE_TAB', tab: targetTab });
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(targetUrl);
+    })
+  );
+});
+

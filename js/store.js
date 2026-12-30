@@ -15,15 +15,56 @@ const SAFE_COURSE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+const DEFAULT_PUSH_PREFS = Object.freeze({
+  enabled: false,
+  nextClass: true,
+  leadMinutes: 10,        // 5 | 10
+  freeGap: true,
+  bothFree: true,
+  eodCheckIn: true,
+  eodMode: 'after-last'   // 'after-last' | 'fixed'
+});
+
 const DEFAULT_PREFS = Object.freeze({
   theme: 'auto',          // 'auto' | 'light' | 'dark' | 'glass' | 'warm'
   glassTint: 'slate',     // 'slate' | 'indigo' | 'mist'
   warmTint: 'washi',      // 'washi' | 'botanical' | 'brass'
   labBatch: 'both',       // 'both' | 'mon-fpga' | 'mon-mw'
   reminderEnabled: false, // optional 5:30 PM daily unmarked reminder
+  pushWorkerUrl: '',      // Cloudflare Worker origin (e.g. https://timetable-push.xxx.workers.dev)
+  pushPrefs: DEFAULT_PUSH_PREFS,
   customVenues: {},       // { [courseCode]: string }
   previewMinutes: null    // null (live) | 0..1439
 });
+
+function sanitizeWorkerUrl(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.replace(CONTROL_CHARS_RE, '').trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed.length > 200) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(isLocal && parsed.protocol === 'http:')) return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+function sanitizePushPrefs(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_PUSH_PREFS };
+  }
+  return {
+    enabled: Boolean(raw.enabled),
+    nextClass: raw.nextClass !== false,
+    leadMinutes: raw.leadMinutes === 5 ? 5 : 10,
+    freeGap: raw.freeGap !== false,
+    bothFree: raw.bothFree !== false,
+    eodCheckIn: raw.eodCheckIn !== false,
+    eodMode: raw.eodMode === 'fixed' ? 'fixed' : 'after-last'
+  };
+}
 
 function sanitizeVenueText(value) {
   if (typeof value !== 'string') return '';
@@ -59,13 +100,13 @@ function safeRead() {
           legacyParsed && VALID_THEMES.includes(legacyParsed.theme)
             ? legacyParsed.theme
             : 'auto';
-        return { ...DEFAULT_PREFS, theme: migratedTheme, customVenues: {} };
+        return { ...DEFAULT_PREFS, theme: migratedTheme, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
       }
-      return { ...DEFAULT_PREFS, customVenues: {} };
+      return { ...DEFAULT_PREFS, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
     }
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ...DEFAULT_PREFS, customVenues: {} };
+      return { ...DEFAULT_PREFS, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
     }
     return {
       theme: VALID_THEMES.includes(parsed.theme) ? parsed.theme : 'auto',
@@ -73,6 +114,8 @@ function safeRead() {
       warmTint: VALID_WARM_TINTS.includes(parsed.warmTint) ? parsed.warmTint : 'washi',
       labBatch: VALID_LAB_BATCHES.includes(parsed.labBatch) ? parsed.labBatch : 'both',
       reminderEnabled: Boolean(parsed.reminderEnabled),
+      pushWorkerUrl: sanitizeWorkerUrl(parsed.pushWorkerUrl),
+      pushPrefs: sanitizePushPrefs(parsed.pushPrefs),
       customVenues: sanitizeCustomVenues(parsed.customVenues),
       previewMinutes:
         typeof parsed.previewMinutes === 'number' &&
@@ -83,7 +126,7 @@ function safeRead() {
           : null
     };
   } catch {
-    return { ...DEFAULT_PREFS, customVenues: {} };
+    return { ...DEFAULT_PREFS, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
   }
 }
 
@@ -159,6 +202,23 @@ export function createStore() {
       const next = Boolean(enabled);
       if (state.reminderEnabled === next) return;
       state = { ...state, reminderEnabled: next };
+      safeWrite(state);
+      notify();
+    },
+
+    setPushWorkerUrl(url) {
+      const next = sanitizeWorkerUrl(url);
+      if (state.pushWorkerUrl === next) return;
+      state = { ...state, pushWorkerUrl: next };
+      safeWrite(state);
+      notify();
+    },
+
+    updatePushPrefs(patch) {
+      if (!patch || typeof patch !== 'object') return;
+      const merged = sanitizePushPrefs({ ...state.pushPrefs, ...patch });
+      if (shallowEqualObj(state.pushPrefs, merged)) return;
+      state = { ...state, pushPrefs: merged };
       safeWrite(state);
       notify();
     },
