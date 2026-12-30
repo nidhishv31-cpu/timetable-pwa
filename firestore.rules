@@ -27,11 +27,12 @@ rules_version = '2';
 //   - notes: map (required, size <= 20)
 //       Optional quick checklist notes keyed by course code
 //       (keys kept dynamic to support future semesters via schedule.json).
-//   - prefs: map (optional, allowed keys: theme, glassTint, labBatch,
+//   - prefs: map (optional, allowed keys: theme, glassTint, warmTint, labBatch,
 //       customVenues, previewMinutes, reminderEnabled)
 //       UI and timetable preferences:
-//         * theme: string (optional, 'auto' | 'light' | 'dark' | 'glass')
+//         * theme: string (optional, 'auto' | 'light' | 'dark' | 'glass' | 'warm')
 //         * glassTint: string (optional, 'slate' | 'indigo' | 'mist')
+//         * warmTint: string (optional, 'washi' | 'botanical' | 'brass')
 //         * labBatch: string (optional, 'both' | 'mon-fpga' | 'mon-mw')
 //         * customVenues: map (optional, size <= 20)
 //         * previewMinutes: null or int (optional, 0..1439, kept for legacy docs)
@@ -113,6 +114,7 @@ service cloud.firestore {
         prefs.keys().hasOnly([
           'theme',
           'glassTint',
+          'warmTint',
           'labBatch',
           'customVenues',
           'previewMinutes',
@@ -120,10 +122,13 @@ service cloud.firestore {
         ]) &&
         (!('theme' in prefs) ||
           (prefs.theme is string &&
-            prefs.theme in ['auto', 'light', 'dark', 'glass'])) &&
+            prefs.theme in ['auto', 'light', 'dark', 'glass', 'warm'])) &&
         (!('glassTint' in prefs) ||
           (prefs.glassTint is string &&
             prefs.glassTint in ['slate', 'indigo', 'mist'])) &&
+        (!('warmTint' in prefs) ||
+          (prefs.warmTint is string &&
+            prefs.warmTint in ['washi', 'botanical', 'brass'])) &&
         (!('labBatch' in prefs) ||
           (prefs.labBatch is string &&
             prefs.labBatch in ['both', 'mon-fpga', 'mon-mw'])) &&

@@ -322,3 +322,209 @@
   --cal-event: #FDE68A;
   --cal-event-soft: rgba(250, 204, 21, 0.22);
 }
+
+/* ==========================================================================
+   Warm Theme — Tactile Japanese Washi Stationery & Swiss Horology
+   3 Curated Paper & Ink Variants:
+     1. Washi (Default): Warm archival cotton paper, espresso ink, vermilion hanko seal
+     2. Botanical: Kyoto sage-infused linen paper, deep cedar ink, forest pine seal
+     3. Brass: Smoked walnut charcoal paper, warm ivory ink, brushed champagne brass dial
+   All text & control contrast pairs meet or exceed WCAG AA (4.5:1+).
+   ========================================================================== */
+[data-theme="warm"] {
+  color-scheme: light;
+
+  --font-serif: "New York", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+
+  /* Washi Archival Cotton Surfaces */
+  --bg-canvas: #F3EDE2;
+  --bg-surface: #FCF9F2;
+  --bg-surface-subtle: #EAE2D3;
+  --bg-surface-elevated: #FFFDF8;
+  --bg-sheet: #FAF5EB;
+  --bg-tabbar: rgba(250, 245, 235, 0.92);
+  --bg-scrim: rgba(31, 25, 18, 0.44);
+
+  /* Warm Paper & Letterpress Material Tokens */
+  --warm-grain-opacity: 0.048;
+  --warm-lip: rgba(42, 33, 23, 0.09);
+  --warm-rule: rgba(42, 33, 23, 0.14);
+  --warm-dial-tick: rgba(42, 33, 23, 0.26);
+  --warm-needle: #C23B22;
+  --warm-header-wash: radial-gradient(
+    ellipse 92% 72% at 84% 0%,
+    rgba(194, 59, 34, 0.09) 0%,
+    transparent 64%
+  );
+
+  /* Espresso & Warm Graphite Typography (WCAG AA/AAA) */
+  --text-primary: #1F1B16;     /* ~15.1:1 on #FCF9F2 */
+  --text-secondary: #4D453B;   /* ~8.3:1 on #FCF9F2 */
+  --text-tertiary: #63594D;    /* ~5.8:1 on #FCF9F2 */
+  --text-inverse: #FCF9F2;
+
+  /* Letterpress Ink Hairlines */
+  --border-hairline: rgba(42, 33, 23, 0.13);
+  --border-strong: rgba(42, 33, 23, 0.23);
+  --border-active: rgba(194, 59, 34, 0.56);
+
+  /* Vermilion Hanko Seal Accent & Natural Mineral Statuses */
+  --accent: #B8351E;           /* ~5.4:1 on #FCF9F2 */
+  --accent-soft: rgba(184, 53, 30, 0.11);
+  --accent-border: rgba(184, 53, 30, 0.34);
+  --status-live: #1C6646;      /* ~6.5:1 on #FCF9F2 */
+  --status-live-soft: rgba(28, 102, 70, 0.12);
+  --status-warn: #9A5B10;      /* ~5.0:1 on #FCF9F2 */
+  --status-warn-soft: rgba(154, 91, 16, 0.13);
+
+  /* Tactile Letterpress Depth Shadows */
+  --shadow-xs: 0 1px 0 var(--warm-lip), 0 2px 6px rgba(42, 33, 23, 0.04);
+  --shadow-sm: 0 2px 0 var(--warm-lip), 0 8px 20px rgba(42, 33, 23, 0.055);
+  --shadow-md: 0 3px 0 var(--warm-lip), 0 14px 30px rgba(42, 33, 23, 0.09);
+  --shadow-sheet: 0 -8px 34px rgba(31, 25, 18, 0.18);
+
+  /* Swiss Chronograph Progress Track */
+  --track-bg: rgba(42, 33, 23, 0.12);
+  --track-fill: #B8351E;
+
+  --hero-card-bg: #FCF9F2;
+  --hero-card-border: rgba(42, 33, 23, 0.15);
+
+  /* Traditional Mineral Ink Subject Bookmarks (WCAG AA) */
+  --course-CSE313: #224B73;    /* Indigo Sumi */
+  --course-ECE206R02: #1C6460; /* Verdigris */
+  --course-ECE304R01: #B8351E; /* Vermilion */
+  --course-ECE305R01: #945B13; /* Raw Ochre */
+  --course-ECE316R01: #6B3E5E; /* Plum Mulberry */
+  --course-ECE317: #256444;    /* Kyoto Pine */
+  --course-INT309: #2A5C6B;    /* Prussian Slate */
+
+  /* Academic Calendar Category Tokens */
+  --cal-cia: #B8351E;
+  --cal-cia-soft: rgba(184, 53, 30, 0.11);
+  --cal-holiday: #1C6646;
+  --cal-holiday-soft: rgba(28, 102, 70, 0.11);
+  --cal-fest: #6B3E5E;
+  --cal-fest-soft: rgba(107, 62, 94, 0.11);
+  --cal-exam: #224B73;
+  --cal-exam-soft: rgba(34, 75, 115, 0.11);
+  --cal-event: #945B13;
+  --cal-event-soft: rgba(148, 91, 19, 0.12);
+}
+
+/* Warm Variant 2: Kyoto Botanical Linen */
+[data-theme="warm"][data-warm-tint="botanical"] {
+  --bg-canvas: #E9EFE6;
+  --bg-surface: #F7FAF4;
+  --bg-surface-subtle: #DCE5D8;
+  --bg-surface-elevated: #FCFDFB;
+  --bg-sheet: #F3F7F0;
+  --bg-tabbar: rgba(243, 247, 240, 0.92);
+  --bg-scrim: rgba(18, 29, 22, 0.44);
+
+  --warm-lip: rgba(24, 42, 31, 0.10);
+  --warm-rule: rgba(24, 42, 31, 0.14);
+  --warm-dial-tick: rgba(24, 42, 31, 0.25);
+  --warm-needle: #1D6446;
+  --warm-header-wash: radial-gradient(
+    ellipse 90% 72% at 86% 0%,
+    rgba(29, 100, 70, 0.11) 0%,
+    transparent 66%
+  );
+
+  --text-primary: #16221B;
+  --text-secondary: #3E5045;
+  --text-tertiary: #53665A;
+  --text-inverse: #F7FAF4;
+
+  --border-hairline: rgba(24, 42, 31, 0.13);
+  --border-strong: rgba(24, 42, 31, 0.23);
+  --border-active: rgba(29, 100, 70, 0.54);
+
+  --accent: #1B5E42;
+  --accent-soft: rgba(27, 94, 66, 0.11);
+  --accent-border: rgba(27, 94, 66, 0.34);
+  --status-live: #1B5E42;
+  --status-live-soft: rgba(27, 94, 66, 0.12);
+  --status-warn: #9D5316;
+  --status-warn-soft: rgba(157, 83, 22, 0.13);
+
+  --track-bg: rgba(24, 42, 31, 0.12);
+  --track-fill: #1B5E42;
+
+  --hero-card-bg: #F7FAF4;
+  --hero-card-border: rgba(24, 42, 31, 0.15);
+}
+
+/* Warm Variant 3: Nocturne Brass (Smoked Walnut & Brushed Gold — Zero Purple) */
+[data-theme="warm"][data-warm-tint="brass"] {
+  color-scheme: dark;
+
+  --bg-canvas: #151310;
+  --bg-surface: #1F1C18;
+  --bg-surface-subtle: #2A2620;
+  --bg-surface-elevated: #312C25;
+  --bg-sheet: #1C1915;
+  --bg-tabbar: rgba(25, 22, 18, 0.92);
+  --bg-scrim: rgba(6, 5, 4, 0.78);
+
+  --warm-grain-opacity: 0.055;
+  --warm-lip: rgba(0, 0, 0, 0.50);
+  --warm-rule: rgba(235, 214, 178, 0.14);
+  --warm-dial-tick: rgba(226, 184, 107, 0.32);
+  --warm-needle: #E2B86B;
+  --warm-header-wash: radial-gradient(
+    ellipse 92% 72% at 86% 0%,
+    rgba(226, 184, 107, 0.12) 0%,
+    transparent 65%
+  );
+
+  --text-primary: #F5EFE4;     /* ~15.4:1 on #1F1C18 */
+  --text-secondary: #C6BCAD;   /* ~9.2:1 on #1F1C18 */
+  --text-tertiary: #9B9182;    /* ~5.6:1 on #1F1C18 */
+  --text-inverse: #171410;
+
+  --border-hairline: rgba(235, 214, 178, 0.13);
+  --border-strong: rgba(235, 214, 178, 0.25);
+  --border-active: rgba(226, 184, 107, 0.62);
+
+  --accent: #E2B86B;           /* ~9.5:1 on #1F1C18 */
+  --accent-soft: rgba(226, 184, 107, 0.15);
+  --accent-border: rgba(226, 184, 107, 0.42);
+  --status-live: #6CD49B;
+  --status-live-soft: rgba(108, 212, 155, 0.15);
+  --status-warn: #F0B45A;
+  --status-warn-soft: rgba(240, 180, 90, 0.16);
+
+  --shadow-xs: 0 1px 0 rgba(255, 236, 200, 0.05) inset, 0 2px 6px rgba(0, 0, 0, 0.42);
+  --shadow-sm: 0 1px 0 rgba(255, 236, 200, 0.06) inset, 0 8px 22px rgba(0, 0, 0, 0.48);
+  --shadow-md: 0 1px 0 rgba(255, 236, 200, 0.08) inset, 0 14px 32px rgba(0, 0, 0, 0.58);
+  --shadow-sheet: 0 -10px 42px rgba(0, 0, 0, 0.80);
+
+  --track-bg: rgba(235, 214, 178, 0.15);
+  --track-fill: #E2B86B;
+
+  --hero-card-bg: #1F1C18;
+  --hero-card-border: rgba(226, 184, 107, 0.24);
+
+  /* Warm Enamel Dial Subject Rails (Nocturne Brass — Zero Purple) */
+  --course-CSE313: #89B4D8;
+  --course-ECE206R02: #76C7B7;
+  --course-ECE304R01: #EC8C74;
+  --course-ECE305R01: #E2B86B;
+  --course-ECE316R01: #D9A17C;
+  --course-ECE317: #7ED49E;
+  --course-INT309: #8CC5C9;
+
+  /* Academic Calendar Category Tokens */
+  --cal-cia: #F08A72;
+  --cal-cia-soft: rgba(240, 138, 114, 0.16);
+  --cal-holiday: #6CD49B;
+  --cal-holiday-soft: rgba(108, 212, 155, 0.15);
+  --cal-fest: #E2B86B;
+  --cal-fest-soft: rgba(226, 184, 107, 0.16);
+  --cal-exam: #89B4D8;
+  --cal-exam-soft: rgba(137, 180, 216, 0.16);
+  --cal-event: #F0B45A;
+  --cal-event-soft: rgba(240, 180, 90, 0.16);
+}

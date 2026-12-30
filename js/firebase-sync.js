@@ -67,6 +67,7 @@ function getSyncedPrefsSignature(prefs) {
   return JSON.stringify({
     theme: prefs.theme || 'auto',
     glassTint: prefs.glassTint || 'slate',
+    warmTint: prefs.warmTint || 'washi',
     labBatch: prefs.labBatch || 'both',
     reminderEnabled: Boolean(prefs.reminderEnabled),
     customVenues: prefs.customVenues || {}
@@ -319,6 +320,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         };
         if (remotePrefs.theme) patch.theme = remotePrefs.theme;
         if (remotePrefs.glassTint) patch.glassTint = remotePrefs.glassTint;
+        if (remotePrefs.warmTint) patch.warmTint = remotePrefs.warmTint;
         if (remotePrefs.labBatch) patch.labBatch = remotePrefs.labBatch;
         if (typeof remotePrefs.reminderEnabled === 'boolean') {
           patch.reminderEnabled = remotePrefs.reminderEnabled;
@@ -345,8 +347,9 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
       marks: att.marks || {},
       notes: att.notes || {},
       prefs: {
-        theme: prefs.theme || 'auto',
+        theme: ['auto', 'light', 'dark', 'glass', 'warm'].includes(prefs.theme) ? prefs.theme : 'auto',
         glassTint: prefs.glassTint || 'slate',
+        warmTint: prefs.warmTint || 'washi',
         labBatch: prefs.labBatch || 'both',
         reminderEnabled: Boolean(prefs.reminderEnabled),
         customVenues: prefs.customVenues || {}

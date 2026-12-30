@@ -34,28 +34,32 @@ const ATMOSPHERE_STOPS = {
     label: 'Morning',
     light: { start: '#FFF0E3', end: '#FFE0C6' },
     dark: { start: '#1A1A1E', end: '#09090B' },
-    glass: { start: '#3E5062', end: '#273747' }
+    glass: { start: '#3E5062', end: '#273747' },
+    warm: { start: '#F7EFE1', end: '#EFE4D1' }
   },
   midday: {
     key: 'midday',
     label: 'Midday',
     light: { start: '#EAF4FF', end: '#D6EAFF' },
     dark: { start: '#1E1E24', end: '#0B0B0E' },
-    glass: { start: '#435668', end: '#2B3D4E' }
+    glass: { start: '#435668', end: '#2B3D4E' },
+    warm: { start: '#F4F1EA', end: '#EAE4D8' }
   },
   afternoon: {
     key: 'afternoon',
     label: 'Afternoon',
     light: { start: '#FFF5DA', end: '#FBE4AE' },
     dark: { start: '#17171A', end: '#08080A' },
-    glass: { start: '#37495B', end: '#223242' }
+    glass: { start: '#37495B', end: '#223242' },
+    warm: { start: '#F5EBDA', end: '#EADAC1' }
   },
   evening: {
     key: 'evening',
     label: 'Evening',
     light: { start: '#ECEAF6', end: '#DDD9EE' },
     dark: { start: '#101012', end: '#050506' },
-    glass: { start: '#2E3F50', end: '#1B2A38' }
+    glass: { start: '#2E3F50', end: '#1B2A38' },
+    warm: { start: '#EAE3D6', end: '#DFD6C5' }
   }
 };
 
@@ -640,7 +644,14 @@ function lerpColor(hexA, hexB, t) {
 
 export function computeAtmosphere(minutes, resolvedTheme = 'light') {
   const m = ((minutes % 1440) + 1440) % 1440;
-  const mode = resolvedTheme === 'glass' ? 'glass' : resolvedTheme === 'dark' ? 'dark' : 'light';
+  const mode =
+    resolvedTheme === 'warm'
+      ? 'warm'
+      : resolvedTheme === 'glass'
+        ? 'glass'
+        : resolvedTheme === 'dark'
+          ? 'dark'
+          : 'light';
   const BLEND_HALF = 15;
 
   const transitions = [

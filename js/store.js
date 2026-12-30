@@ -6,8 +6,9 @@
 
 const STORAGE_KEY = 'timetable.sectionE.v1';
 const LEGACY_STORAGE_KEY = 'timetable.sectionA.v1';
-const VALID_THEMES = ['auto', 'light', 'dark', 'glass'];
+const VALID_THEMES = ['auto', 'light', 'dark', 'glass', 'warm'];
 const VALID_GLASS_TINTS = ['slate', 'indigo', 'mist'];
+const VALID_WARM_TINTS = ['washi', 'botanical', 'brass'];
 const VALID_LAB_BATCHES = ['both', 'mon-fpga', 'mon-mw'];
 const MAX_VENUE_LENGTH = 48;
 const SAFE_COURSE_CODE_RE = /^[A-Z0-9]{2,16}$/;
@@ -15,8 +16,9 @@ const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const DEFAULT_PREFS = Object.freeze({
-  theme: 'auto',          // 'auto' | 'light' | 'dark' | 'glass'
+  theme: 'auto',          // 'auto' | 'light' | 'dark' | 'glass' | 'warm'
   glassTint: 'slate',     // 'slate' | 'indigo' | 'mist'
+  warmTint: 'washi',      // 'washi' | 'botanical' | 'brass'
   labBatch: 'both',       // 'both' | 'mon-fpga' | 'mon-mw'
   reminderEnabled: false, // optional 5:30 PM daily unmarked reminder
   customVenues: {},       // { [courseCode]: string }
@@ -68,6 +70,7 @@ function safeRead() {
     return {
       theme: VALID_THEMES.includes(parsed.theme) ? parsed.theme : 'auto',
       glassTint: VALID_GLASS_TINTS.includes(parsed.glassTint) ? parsed.glassTint : 'slate',
+      warmTint: VALID_WARM_TINTS.includes(parsed.warmTint) ? parsed.warmTint : 'washi',
       labBatch: VALID_LAB_BATCHES.includes(parsed.labBatch) ? parsed.labBatch : 'both',
       reminderEnabled: Boolean(parsed.reminderEnabled),
       customVenues: sanitizeCustomVenues(parsed.customVenues),
@@ -136,6 +139,14 @@ export function createStore() {
       notify();
     },
 
+    setWarmTint(tint) {
+      if (!VALID_WARM_TINTS.includes(tint)) return;
+      if (state.warmTint === tint) return;
+      state = { ...state, warmTint: tint };
+      safeWrite(state);
+      notify();
+    },
+
     setLabBatch(labBatch) {
       if (!VALID_LAB_BATCHES.includes(labBatch)) return;
       if (state.labBatch === labBatch) return;
@@ -174,6 +185,14 @@ export function createStore() {
         next.glassTint !== patch.glassTint
       ) {
         next.glassTint = patch.glassTint;
+        changed = true;
+      }
+      if (
+        patch.warmTint !== undefined &&
+        VALID_WARM_TINTS.includes(patch.warmTint) &&
+        next.warmTint !== patch.warmTint
+      ) {
+        next.warmTint = patch.warmTint;
         changed = true;
       }
       if (

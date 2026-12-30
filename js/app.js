@@ -148,8 +148,23 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function withViewTransition(updateFn) {
+  const prefersReduced =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (prefersReduced || typeof document.startViewTransition !== 'function') {
+    updateFn();
+    return;
+  }
+  try {
+    document.startViewTransition(() => updateFn());
+  } catch {
+    updateFn();
+  }
+}
+
 function getResolvedTheme() {
   const pref = store.getState().theme;
+  if (pref === 'warm') return 'warm';
   if (pref === 'glass') return 'glass';
   if (pref === 'dark') return 'dark';
   if (pref === 'light') return 'light';
@@ -194,11 +209,15 @@ function precomputeCourseDays(schedule) {
 function applyThemeAndAtmosphere(clock) {
   const resolved = getResolvedTheme();
   const glassTint = store.getState().glassTint || 'slate';
+  const warmTint = store.getState().warmTint || 'washi';
   if (document.documentElement.getAttribute('data-theme') !== resolved) {
     document.documentElement.setAttribute('data-theme', resolved);
   }
   if (document.documentElement.getAttribute('data-glass-tint') !== glassTint) {
     document.documentElement.setAttribute('data-glass-tint', glassTint);
+  }
+  if (document.documentElement.getAttribute('data-warm-tint') !== warmTint) {
+    document.documentElement.setAttribute('data-warm-tint', warmTint);
   }
 
   const atmo = computeAtmosphere(clock.minutes, resolved);
@@ -213,13 +232,19 @@ function applyThemeAndAtmosphere(clock) {
   }
 
   const metaColor =
-    resolved === 'glass'
-      ? glassTint === 'indigo'
-        ? '#252A4A'
-        : glassTint === 'mist'
-          ? '#3B424B'
+    resolved === 'warm'
+      ? warmTint === 'brass'
+        ? '#161411'
+        : warmTint === 'botanical'
+          ? '#E9EFE6'
           : atmo.startColor
-      : atmo.startColor;
+      : resolved === 'glass'
+        ? glassTint === 'indigo'
+          ? '#252A4A'
+          : glassTint === 'mist'
+            ? '#3B424B'
+            : atmo.startColor
+        : atmo.startColor;
   if (metaThemeEl && metaThemeEl.getAttribute('content') !== metaColor) {
     metaThemeEl.setAttribute('content', metaColor);
   }
@@ -492,6 +517,23 @@ function renderHeader(schedule, clock, atmo) {
     subtitleText = `${escapeHtml(semLabel)} · ${escapeHtml(appState.calendar.meta.programme)}`;
   }
 
+  const resolvedTheme = getResolvedTheme();
+  const warmTint = store.getState().warmTint || 'washi';
+  const warmQuickBar =
+    resolvedTheme === 'warm'
+      ? `<div class="warm-quick-bar" role="group" aria-label="Warm theme variant">
+          <button type="button" class="warm-dot-btn warm-dot-btn--washi" data-action="set-warm-tint" data-value="washi" aria-pressed="${
+            warmTint === 'washi'
+          }" aria-label="Washi variant" title="Washi"></button>
+          <button type="button" class="warm-dot-btn warm-dot-btn--botanical" data-action="set-warm-tint" data-value="botanical" aria-pressed="${
+            warmTint === 'botanical'
+          }" aria-label="Botanical variant" title="Botanical"></button>
+          <button type="button" class="warm-dot-btn warm-dot-btn--brass" data-action="set-warm-tint" data-value="brass" aria-pressed="${
+            warmTint === 'brass'
+          }" aria-label="Brass variant" title="Brass"></button>
+        </div>`
+      : '';
+
   headerEl.innerHTML = `
     <div class="header-bar">
       <div class="header-title-group">
@@ -500,6 +542,7 @@ function renderHeader(schedule, clock, atmo) {
       </div>
       <div class="header-actions">
         ${previewBadge}
+        ${warmQuickBar}
         <button type="button" class="icon-btn" data-action="open-settings" aria-label="Open settings">
           ${icon('settings', 20)}
         </button>
@@ -1684,7 +1727,13 @@ function renderSheet() {
         <div class="sheet-label">
           <span>Appearance</span>
           <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${escapeHtml(
-            resolvedTheme === 'glass' ? 'Glass' : resolvedTheme === 'dark' ? 'Dark' : 'Light'
+            resolvedTheme === 'warm'
+              ? `Warm · ${(prefs.warmTint || 'washi') === 'brass' ? 'Brass' : prefs.warmTint === 'botanical' ? 'Botanical' : 'Washi'}`
+              : resolvedTheme === 'glass'
+                ? 'Glass'
+                : resolvedTheme === 'dark'
+                  ? 'Dark'
+                  : 'Light'
           )}</span>
         </div>
         <div class="segmented" role="group" aria-label="Theme mode">
@@ -1700,32 +1749,58 @@ function renderSheet() {
           <button type="button" class="segmented-btn" data-action="set-theme" data-value="glass" aria-pressed="${
             prefs.theme === 'glass'
           }">Glass</button>
+          <button type="button" class="segmented-btn" data-action="set-theme" data-value="warm" aria-pressed="${
+            prefs.theme === 'warm'
+          }">Warm</button>
         </div>
         ${
-          prefs.theme === 'glass'
+          prefs.theme === 'warm'
             ? `
-              <div class="glass-tint-row" role="group" aria-label="Glass tint variant">
-                <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="slate" aria-pressed="${
-                  (prefs.glassTint || 'slate') === 'slate'
+              <div class="glass-tint-row" role="group" aria-label="Warm theme variant">
+                <button type="button" class="glass-tint-btn" data-action="set-warm-tint" data-value="washi" aria-pressed="${
+                  (prefs.warmTint || 'washi') === 'washi'
                 }">
-                  <span class="glass-swatch glass-swatch--slate" aria-hidden="true"></span>
-                  <span>Slate</span>
+                  <span class="warm-swatch warm-swatch--washi" aria-hidden="true"></span>
+                  <span>Washi</span>
                 </button>
-                <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="indigo" aria-pressed="${
-                  prefs.glassTint === 'indigo'
+                <button type="button" class="glass-tint-btn" data-action="set-warm-tint" data-value="botanical" aria-pressed="${
+                  prefs.warmTint === 'botanical'
                 }">
-                  <span class="glass-swatch glass-swatch--indigo" aria-hidden="true"></span>
-                  <span>Indigo</span>
+                  <span class="warm-swatch warm-swatch--botanical" aria-hidden="true"></span>
+                  <span>Botanical</span>
                 </button>
-                <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="mist" aria-pressed="${
-                  prefs.glassTint === 'mist'
+                <button type="button" class="glass-tint-btn" data-action="set-warm-tint" data-value="brass" aria-pressed="${
+                  prefs.warmTint === 'brass'
                 }">
-                  <span class="glass-swatch glass-swatch--mist" aria-hidden="true"></span>
-                  <span>Mist</span>
+                  <span class="warm-swatch warm-swatch--brass" aria-hidden="true"></span>
+                  <span>Brass</span>
                 </button>
               </div>
             `
-            : ''
+            : prefs.theme === 'glass'
+              ? `
+                <div class="glass-tint-row" role="group" aria-label="Glass tint variant">
+                  <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="slate" aria-pressed="${
+                    (prefs.glassTint || 'slate') === 'slate'
+                  }">
+                    <span class="glass-swatch glass-swatch--slate" aria-hidden="true"></span>
+                    <span>Slate</span>
+                  </button>
+                  <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="indigo" aria-pressed="${
+                    prefs.glassTint === 'indigo'
+                  }">
+                    <span class="glass-swatch glass-swatch--indigo" aria-hidden="true"></span>
+                    <span>Indigo</span>
+                  </button>
+                  <button type="button" class="glass-tint-btn" data-action="set-glass-tint" data-value="mist" aria-pressed="${
+                    prefs.glassTint === 'mist'
+                  }">
+                    <span class="glass-swatch glass-swatch--mist" aria-hidden="true"></span>
+                    <span>Mist</span>
+                  </button>
+                </div>
+              `
+              : ''
         }
       </div>
 
@@ -2674,9 +2749,11 @@ document.addEventListener('click', (event) => {
   if (action === 'switch-tab') {
     const nextTab = target.dataset.tab;
     if (nextTab && VALID_TABS.has(nextTab) && nextTab !== appState.activeTab) {
-      appState.activeTab = nextTab;
-      renderApp();
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      withViewTransition(() => {
+        appState.activeTab = nextTab;
+        renderApp();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      });
     }
     return;
   }
@@ -3093,14 +3170,26 @@ document.addEventListener('click', (event) => {
   }
 
   if (action === 'set-theme') {
-    store.setTheme(target.dataset.value);
-    renderSheet();
+    withViewTransition(() => {
+      store.setTheme(target.dataset.value);
+      if (appState.sheet && appState.sheet.type === 'settings') renderSheet();
+    });
     return;
   }
 
   if (action === 'set-glass-tint') {
-    store.setGlassTint(target.dataset.value);
-    renderSheet();
+    withViewTransition(() => {
+      store.setGlassTint(target.dataset.value);
+      if (appState.sheet && appState.sheet.type === 'settings') renderSheet();
+    });
+    return;
+  }
+
+  if (action === 'set-warm-tint') {
+    withViewTransition(() => {
+      store.setWarmTint(target.dataset.value);
+      if (appState.sheet && appState.sheet.type === 'settings') renderSheet();
+    });
     return;
   }
 

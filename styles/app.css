@@ -3182,6 +3182,336 @@ select {
 }
 
 /* ==========================================================================
+   Warm Theme — Japanese Washi Stationery & Swiss Horology Craft
+   ========================================================================== */
+
+[data-theme="warm"] body {
+  background-color: var(--bg-canvas);
+}
+
+/* Tactile cotton-paper fiber grain overlay (strict CSP same-origin SVG) */
+[data-theme="warm"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 999;
+  background-image: url("../icons/paper-grain.svg");
+  background-repeat: repeat;
+  background-size: 180px 180px;
+  opacity: var(--warm-grain-opacity, 0.048);
+}
+
+/* Editorial Header & Time-of-Day Paper Wash */
+[data-theme="warm"] .atmo-header {
+  background-image:
+    var(--warm-header-wash),
+    linear-gradient(180deg var(--in-oklab), var(--hero-grad-start) 0%, var(--hero-grad-end) 100%);
+  border-bottom: 1px solid var(--warm-rule);
+}
+
+[data-theme="warm"][data-warm-tint="botanical"] .atmo-header {
+  background-image:
+    var(--warm-header-wash),
+    linear-gradient(180deg var(--in-oklab), #E4ECE0 0%, #EEF3EB 100%);
+}
+
+[data-theme="warm"][data-warm-tint="brass"] .atmo-header {
+  background-image:
+    var(--warm-header-wash),
+    linear-gradient(180deg var(--in-oklab), #1E1A15 0%, #151310 100%);
+}
+
+/* Editorial Serif Display Typography with Optical Tracking */
+[data-theme="warm"] .header-title {
+  font-family: var(--font-serif);
+  font-size: 2.125rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+}
+
+[data-theme="warm"] .status-course-title,
+[data-theme="warm"] .timeline-day-title,
+[data-theme="warm"] .section-heading,
+[data-theme="warm"] .sheet-title,
+[data-theme="warm"] .cal-month-title {
+  font-family: var(--font-serif);
+  letter-spacing: -0.018em;
+}
+
+[data-theme="warm"] .status-course-title {
+  font-size: 1.325rem;
+  font-weight: 600;
+  line-height: 1.24;
+}
+
+[data-theme="warm"] .section-heading {
+  font-size: 1.1875rem;
+  font-weight: 600;
+}
+
+[data-theme="warm"] .header-subtitle {
+  letter-spacing: 0.01em;
+}
+
+/* Tactile Letterpress Hero Status Card */
+[data-theme="warm"] .status-card {
+  background: var(--hero-card-bg);
+  border: 1px solid var(--hero-card-border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  position: relative;
+}
+
+[data-theme="warm"] .status-card::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+[data-theme="warm"] .status-code {
+  letter-spacing: 0.05em;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+}
+
+/* Swiss Horology Day-Progression Chronometer */
+[data-theme="warm"] .day-track-wrap {
+  border-top: 1px dashed var(--warm-rule);
+  padding-top: 12px;
+  margin-top: 14px;
+}
+
+[data-theme="warm"] .day-track {
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background-color: var(--track-bg);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--warm-dial-tick) 0 1px,
+    transparent 1px 12.5%
+  );
+  overflow: visible;
+  position: relative;
+  border: 1px solid var(--border-hairline);
+}
+
+[data-theme="warm"] .day-track-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--warm-needle);
+  position: relative;
+  min-width: 6px;
+}
+
+[data-theme="warm"] .day-track-fill::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  width: 10px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bg-surface-elevated);
+  border: 2px solid var(--warm-needle);
+  transform: translateY(-50%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+/* Letterpress Cards & Bookbinding Subject Bookmarks */
+[data-theme="warm"] .class-card,
+[data-theme="warm"] .course-card,
+[data-theme="warm"] .att-summary-card,
+[data-theme="warm"] .cal-grid-card,
+[data-theme="warm"] .cal-kpi-card,
+[data-theme="warm"] .cal-event-card,
+[data-theme="warm"] .week-grid-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  box-shadow: var(--shadow-xs);
+}
+
+[data-theme="warm"] .class-card::before,
+[data-theme="warm"] .course-card::before,
+[data-theme="warm"] .cal-event-card::before {
+  left: 7px;
+  top: 13px;
+  bottom: 13px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+}
+
+[data-theme="warm"] .class-card--active {
+  background: color-mix(in oklab, var(--bg-surface) 95%, var(--accent) 5%);
+  border-color: var(--border-active);
+  box-shadow: var(--shadow-sm);
+}
+
+[data-theme="warm"] .day-selector,
+[data-theme="warm"] .att-day-bar {
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+}
+
+[data-theme="warm"] .day-pill[aria-selected="true"] {
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-xs);
+  font-weight: 600;
+}
+
+/* Tactile Hanko Ink-Stamp Attendance Controls */
+[data-theme="warm"] .att-mark-btn {
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface-elevated);
+}
+
+[data-theme="warm"] .att-mark-btn--present[aria-pressed="true"] {
+  background: var(--status-live);
+  color: var(--text-inverse);
+  border-color: var(--status-live);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+[data-theme="warm"] .att-mark-btn--absent[aria-pressed="true"] {
+  background: var(--cal-cia);
+  color: var(--text-inverse);
+  border-color: var(--cal-cia);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+[data-theme="warm"] .att-mark-btn--off[aria-pressed="true"] {
+  background: var(--text-secondary);
+  color: var(--text-inverse);
+  border-color: var(--text-secondary);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+[data-theme="warm"] .icon-btn {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-xs);
+  border-radius: 12px;
+}
+
+[data-theme="warm"] .tab-bar {
+  background: var(--bg-tabbar);
+  border-top: 1px solid var(--warm-rule);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+[data-theme="warm"] .tab-btn[aria-current="page"] {
+  color: var(--accent);
+  position: relative;
+}
+
+[data-theme="warm"] .tab-btn[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 24px;
+  height: 2.5px;
+  border-radius: 0 0 3px 3px;
+  background: var(--accent);
+  transform: translateX(-50%);
+}
+
+[data-theme="warm"] .sheet-dialog {
+  background: var(--bg-sheet);
+  border-top: 1px solid var(--border-strong);
+}
+
+/* Warm Variant Quick-Switch Pill (Header) & Settings Swatches */
+.warm-quick-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-xs);
+}
+
+.warm-dot-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-strong);
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 140ms var(--ease-out), box-shadow 140ms ease;
+}
+
+.warm-dot-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--accent);
+  transform: scale(1.06);
+}
+
+.warm-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.warm-swatch--washi,
+.warm-dot-btn--washi {
+  background: linear-gradient(135deg, #FCF9F2 48%, #C23B22 52%);
+}
+
+.warm-swatch--botanical,
+.warm-dot-btn--botanical {
+  background: linear-gradient(135deg, #EEF3EB 48%, #1B5E42 52%);
+}
+
+.warm-swatch--brass,
+.warm-dot-btn--brass {
+  background: linear-gradient(135deg, #1E1A15 48%, #E2B86B 52%);
+}
+
+/* Smooth Same-Document View Transitions (Modern Web Guidance) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Forced Colors Mode Accessibility Safeguard (Modern Web Guidance) */
+@media (forced-colors: active) {
+  [data-theme="warm"] body::after {
+    display: none;
+  }
+
+  [data-theme="warm"] .class-card,
+  [data-theme="warm"] .course-card,
+  [data-theme="warm"] .status-card,
+  [data-theme="warm"] .day-track {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* ==========================================================================
    Reduced Motion Respect
    ========================================================================== */
 
@@ -3192,5 +3522,11 @@ select {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }
