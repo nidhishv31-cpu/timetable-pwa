@@ -1767,61 +1767,144 @@ function renderFriendStatusCard(friend, friendSchedule, mySchedule, clock, dayKe
 }
 
 function renderFriendWeekGrid(friend, friendSchedule, clock) {
+  const breaksByAfterSlot = new Map(friendSchedule.breaks.map((b) => [b.afterSlot, b]));
+  const dayCellMaps = {};
+
+  for (const day of friendSchedule.days) {
+    const map = {};
+    const dayRaw = friendSchedule.weekly[day.key] || {};
+    let idx = 0;
+    while (idx < friendSchedule.slots.length) {
+      const slot = friendSchedule.slots[idx];
+      const raw = dayRaw[String(slot.id)];
+      const courses = raw && Array.isArray(raw.courses) ? raw.courses : [];
+      if (courses.length === 0) {
+        map[slot.id] = { kind: 'empty' };
+        idx++;
+        continue;
+      }
+
+      const sig = [...courses].sort().join('+');
+      let span = 1;
+      while (
+        idx + span < friendSchedule.slots.length &&
+        !breaksByAfterSlot.has(friendSchedule.slots[idx + span - 1].id)
+      ) {
+        const nextSlot = friendSchedule.slots[idx + span];
+        const nextRaw = dayRaw[String(nextSlot.id)];
+        const nextCourses = nextRaw && Array.isArray(nextRaw.courses) ? nextRaw.courses : [];
+        const nextSig = [...nextCourses].sort().join('+');
+        if (nextSig === sig) {
+          map[nextSlot.id] = { kind: 'spanned' };
+          span++;
+        } else {
+          break;
+        }
+      }
+
+      const endSlot = friendSchedule.slots[idx + span - 1];
+      map[slot.id] = {
+        kind: 'block',
+        span,
+        courses,
+        isSplitLab: Boolean(raw && raw.splitLab && courses.length > 1),
+        startMin: parseTimeToMinutes(slot.start),
+        endMin: parseTimeToMinutes(endSlot.end)
+      };
+      idx += span;
+    }
+    dayCellMaps[day.key] = map;
+  }
+
   const effectiveToday = getEffectiveTodayDayKey(clock);
-  const headerCells = friendSchedule.days
-    .map((d) => {
-      const isToday = d.key === effectiveToday && !clock.isWeekend;
-      return `<div class="week-col-head ${isToday ? 'week-col-head--today' : ''}">${escapeHtml(d.short)}</div>`;
-    })
-    .join('');
+  const liveTodayKey = !clock.isWeekend ? effectiveToday : null;
 
-  const rowsHtml = friendSchedule.slots
-    .map((slot) => {
-      const timeShort = formatTime12H(slot.start).replace(' AM', 'a').replace(' PM', 'p');
-      const cells = friendSchedule.days
-        .map((day) => {
-          const entry = friendSchedule.weekly[day.key] && friendSchedule.weekly[day.key][String(slot.id)];
-          if (!entry || !Array.isArray(entry.courses) || entry.courses.length === 0) {
-            return '<div class="week-cell week-cell--empty" aria-hidden="true"></div>';
-          }
-          const primaryCode = entry.courses[0];
-          const railVar = getCourseRailVar(primaryCode);
-          const shortLabel = entry.splitLab
-            ? 'Lab'
-            : friendSchedule.courses[primaryCode]?.shortTitle || primaryCode;
-          const isNow =
-            day.key === effectiveToday &&
-            !clock.isWeekend &&
-            clock.minutes >= parseTimeToMinutes(slot.start) &&
-            clock.minutes < parseTimeToMinutes(slot.end);
+  let gridHtml = `<div class="week-corner mono" style="grid-row:1;grid-column:1">Time</div>`;
+  friendSchedule.days.forEach((d, colIdx) => {
+    const isToday = Boolean(liveTodayKey && d.key === liveTodayKey);
+    gridHtml += `
+      <div
+        class="week-day-head ${isToday ? 'week-day-head--today' : ''} ${colIdx === 4 ? 'week-col-fri' : ''}"
+        style="grid-row:1;grid-column:${colIdx + 2}"
+      >
+        ${escapeHtml(d.short)}
+      </div>
+    `;
+  });
 
-          return `
-            <div class="week-cell">
-              <div class="week-cell-btn ${isNow ? 'week-cell-btn--now' : ''}" style="--rail-color:${railVar}">
-                <span class="week-cell-code mono">${escapeHtml(entry.splitLab ? 'LAB' : primaryCode)}</span>
-                <span class="week-cell-title">${escapeHtml(shortLabel)}</span>
-              </div>
-            </div>
-          `;
-        })
-        .join('');
+  let currentRow = 2;
+  for (const slot of friendSchedule.slots) {
+    const row = currentRow;
+    const startParts = formatTimeParts12H(slot.start);
+    gridHtml += `
+      <div class="week-time-cell mono" style="grid-row:${row};grid-column:1">
+        <span>${escapeHtml(startParts.time)}</span>
+        <span class="week-time-ampm">${escapeHtml(startParts.period)}</span>
+      </div>
+    `;
 
-      return `
-        <div class="week-row">
-          <div class="week-time-col mono">${escapeHtml(timeShort)}</div>
-          ${cells}
+    friendSchedule.days.forEach((d, colIdx) => {
+      const col = colIdx + 2;
+      const cell = dayCellMaps[d.key][slot.id];
+      const isToday = Boolean(liveTodayKey && d.key === liveTodayKey);
+      const friCls = colIdx === 4 ? 'week-col-fri' : '';
+
+      if (cell.kind === 'spanned') return;
+
+      if (cell.kind === 'empty') {
+        gridHtml += `
+          <div
+            class="week-cell-empty ${isToday ? 'week-cell-empty--today' : ''} ${friCls}"
+            style="grid-row:${row};grid-column:${col}"
+          ></div>
+        `;
+        return;
+      }
+
+      const isNow = isToday && clock.minutes >= cell.startMin && clock.minutes < cell.endMin;
+      const primaryCode = cell.courses[0];
+      const primaryCourse = friendSchedule.courses[primaryCode];
+      const codeLabel = cell.isSplitLab ? 'LAB ×2' : primaryCode;
+      const subLabel = cell.isSplitLab ? 'FPGA/MW' : primaryCourse?.shortTitle || primaryCode;
+      const btnClasses = [
+        'week-cell-btn',
+        isToday ? 'week-cell-btn--today' : '',
+        isNow ? 'week-cell-btn--now' : '',
+        friCls
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      gridHtml += `
+        <div
+          class="${btnClasses}"
+          style="grid-row:${row} / span ${cell.span};grid-column:${col};--rail-color:${getCourseRailVar(primaryCode)}"
+        >
+          <span class="week-cell-code mono">${escapeHtml(codeLabel)}</span>
+          <span class="week-cell-sub">${escapeHtml(subLabel)}</span>
         </div>
       `;
-    })
-    .join('');
+    });
+
+    currentRow++;
+
+    const brk = breaksByAfterSlot.get(slot.id);
+    if (brk) {
+      gridHtml += `
+        <div class="week-break-row" style="grid-row:${currentRow};grid-column:1 / -1">
+          <span>${escapeHtml(brk.label)}</span>
+          <span class="mono">${escapeHtml(formatTimeRange12H(brk.start, brk.end))}</span>
+        </div>
+      `;
+      currentRow++;
+    }
+  }
 
   return `
     <div class="week-grid-card">
-      <div class="week-grid-head">
-        <div class="week-time-col"></div>
-        ${headerCells}
+      <div class="week-grid" role="grid" aria-label="${escapeHtml(friend.name)} weekly timetable">
+        ${gridHtml}
       </div>
-      <div class="week-grid-body">${rowsHtml}</div>
     </div>
     <p class="swipe-hint">${escapeHtml(friend.name)} · Section ${escapeHtml(friend.section)} · Mon–Fri Slots 1–8</p>
   `;
