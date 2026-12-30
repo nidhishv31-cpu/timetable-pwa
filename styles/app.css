@@ -84,8 +84,35 @@ input:focus-visible {
 }
 
 /* ==========================================================================
-   Dynamic Atmospheric Top Header (bleeds seamlessly to y = 0 & iOS safe area)
+   Dynamic Atmospheric Top Header (native iOS edge-to-edge safe-area bleed)
    ========================================================================== */
+
+/* Frosted safe-area status bar shield on iPhone so scrolled content never clashes with clock/Dynamic Island */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--safe-top);
+  z-index: 70;
+  pointer-events: none;
+  background: color-mix(in oklab, var(--hero-grad-start) 78%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+}
+
+[data-theme="glass"] body::before {
+  background: rgba(26, 40, 54, 0.36);
+}
+
+[data-theme="warm"][data-warm-tint="botanical"] body::before {
+  background: rgba(228, 236, 224, 0.78);
+}
+
+[data-theme="warm"][data-warm-tint="brass"] body::before {
+  background: rgba(30, 26, 21, 0.78);
+}
 
 .atmo-header {
   position: relative;
@@ -93,7 +120,7 @@ input:focus-visible {
   min-height: 82px;
   background: linear-gradient(180deg, var(--hero-grad-start) 0%, var(--hero-grad-end) 100%);
   border-bottom: 1px solid var(--border-hairline);
-  padding: calc(14px + var(--safe-top)) var(--space-4) var(--space-4);
+  padding: calc(10px + var(--safe-top)) var(--space-4) var(--space-4);
   transition: border-color 240ms var(--ease-out);
 }
 

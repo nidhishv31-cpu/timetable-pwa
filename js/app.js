@@ -240,9 +240,9 @@ function applyThemeAndAtmosphere(clock) {
   const metaColor =
     resolved === 'warm'
       ? warmTint === 'brass'
-        ? '#161411'
+        ? '#1E1A15'
         : warmTint === 'botanical'
-          ? '#E9EFE6'
+          ? '#E4ECE0'
           : atmo.startColor
       : resolved === 'glass'
         ? glassTint === 'indigo'

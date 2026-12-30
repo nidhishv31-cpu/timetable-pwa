@@ -31,7 +31,7 @@
     if (meta) {
       var glassColor = tint === 'indigo' ? '#252A4A' : tint === 'mist' ? '#3B424B' : '#324354';
       var warmColor =
-        warmTint === 'brass' ? '#161411' : warmTint === 'botanical' ? '#E9EFE6' : '#F4EFE6';
+        warmTint === 'brass' ? '#1E1A15' : warmTint === 'botanical' ? '#E4ECE0' : '#F7EFE1';
       meta.setAttribute(
         'content',
         resolved === 'warm'
