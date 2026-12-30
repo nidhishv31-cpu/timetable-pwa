@@ -4,7 +4,7 @@
    VAPID public-key discovery, preference sync, and instant Test Push.
    ========================================================================== */
 
-export const DEFAULT_PUSH_WORKER_URL = '';
+export const DEFAULT_PUSH_WORKER_URL = 'https://timetable-push.nidhishv31.workers.dev';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
