@@ -25,6 +25,7 @@ const FIREBASE_CONFIG = Object.freeze({
 });
 
 const SYNC_HINT_KEY = 'timetable.cloudSyncEnabled.v1';
+const SYNC_USER_KEY = 'timetable.cloudSyncUser.v1';
 const REDIRECT_PENDING_KEY = 'timetable.authRedirectPending.v1';
 
 const OperationType = Object.freeze({
@@ -113,19 +114,6 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
   let hasSyncedOnce = false;
   let signingIn = false;
   let lastSyncedPrefsSig = getSyncedPrefsSignature(prefsStore.getState());
-  let lastStatus = {
-    state: 'signed-out', // 'signed-out' | 'loading' | 'syncing' | 'synced' | 'offline' | 'error'
-    user: null,
-    message: 'Not signed in · Saved on device',
-    lastSyncedAt: null
-  };
-
-  function emit(patch) {
-    lastStatus = { ...lastStatus, ...patch };
-    if (typeof onStatusChange === 'function') {
-      onStatusChange(lastStatus);
-    }
-  }
 
   function hasSyncHint() {
     try {
@@ -141,6 +129,73 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
       else window.localStorage.removeItem(SYNC_HINT_KEY);
     } catch {
       // Ignore storage errors
+    }
+  }
+
+  function readCachedUser() {
+    try {
+      const raw = window.localStorage.getItem(SYNC_USER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.uid !== 'string' || !parsed.uid) {
+        return null;
+      }
+      return {
+        uid: parsed.uid.slice(0, 128),
+        email: typeof parsed.email === 'string' ? parsed.email.slice(0, 200) : '',
+        displayName:
+          typeof parsed.displayName === 'string' && parsed.displayName
+            ? parsed.displayName.slice(0, 120)
+            : typeof parsed.email === 'string' && parsed.email
+              ? parsed.email.slice(0, 200)
+              : 'Account'
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCachedUser(userProfile) {
+    try {
+      if (userProfile && userProfile.uid) {
+        window.localStorage.setItem(
+          SYNC_USER_KEY,
+          JSON.stringify({
+            uid: userProfile.uid,
+            email: userProfile.email || '',
+            displayName: userProfile.displayName || userProfile.email || 'Account'
+          })
+        );
+      } else {
+        window.localStorage.removeItem(SYNC_USER_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const initialCachedUser = hasSyncHint() ? readCachedUser() : null;
+  let lastStatus = initialCachedUser
+    ? {
+        state: navigator.onLine === false ? 'offline' : 'syncing',
+        user: initialCachedUser,
+        message:
+          navigator.onLine === false
+            ? 'Offline · Changes queued'
+            : 'Restoring saved session…',
+        lastSyncedAt: null
+      }
+    : {
+        state: 'signed-out', // 'signed-out' | 'loading' | 'syncing' | 'synced' | 'offline' | 'error'
+        user: null,
+        message: 'Not signed in · Saved on device',
+        lastSyncedAt: null
+      };
+
+  function emit(patch) {
+    lastStatus = { ...lastStatus, ...patch };
+    if (typeof onStatusChange === 'function') {
+      onStatusChange(lastStatus);
     }
   }
 
@@ -213,6 +268,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         currentUser = user || null;
         if (!user) {
           setSyncHint(false);
+          writeCachedUser(null);
           emit({
             state: 'signed-out',
             user: null,
@@ -221,15 +277,17 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
           return;
         }
 
+        const userProfile = {
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || user.email || 'Account'
+        };
         setSyncHint(true);
+        writeCachedUser(userProfile);
         setRedirectPending(false);
         emit({
           state: 'syncing',
-          user: {
-            uid: user.uid,
-            email: user.email || '',
-            displayName: user.displayName || user.email || 'Account'
-          },
+          user: userProfile,
           message: 'Connecting to Firestore…'
         });
 
@@ -466,6 +524,17 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     schedulePush();
   });
 
+  // Auto-reconnect saved session & flush offline edits when internet returns
+  window.addEventListener('online', () => {
+    if (currentUser && sdk) {
+      pushNow();
+      return;
+    }
+    if (hasSyncHint() || hasRedirectPending()) {
+      ensureInitialized().catch(() => {});
+    }
+  });
+
   return {
     getStatus() {
       return lastStatus;
@@ -486,17 +555,24 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     async bootstrapIfSignedIn() {
       const pendingRedirect = hasRedirectPending();
       if (!hasSyncHint() && !pendingRedirect) return;
+      const cachedUser = readCachedUser();
       try {
         emit({
-          state: 'loading',
-          message: pendingRedirect ? 'Completing Google Sign-In…' : 'Connecting cloud sync…'
+          state: cachedUser ? 'syncing' : 'loading',
+          user: cachedUser || lastStatus.user,
+          message: pendingRedirect
+            ? 'Completing Google Sign-In…'
+            : cachedUser
+              ? 'Restoring saved session…'
+              : 'Connecting cloud sync…'
         });
         await ensureInitialized();
       } catch {
         setRedirectPending(false);
         emit({
           state: 'offline',
-          message: 'Offline · Using device copy'
+          user: cachedUser || lastStatus.user,
+          message: cachedUser ? 'Offline · Changes queued' : 'Offline · Using device copy'
         });
       }
     },
@@ -552,10 +628,21 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
 
     async signOut() {
       try {
-        if (!sdk || !auth) return;
         if (pushTimer) {
           window.clearTimeout(pushTimer);
           pushTimer = null;
+        }
+        setSyncHint(false);
+        writeCachedUser(null);
+        setRedirectPending(false);
+        if (!sdk || !auth) {
+          currentUser = null;
+          emit({
+            state: 'signed-out',
+            user: null,
+            message: 'Not signed in · Saved on device'
+          });
+          return;
         }
         await sdk.authMod.signOut(auth);
       } catch {
