@@ -7,7 +7,7 @@
    - Guaranteed non-null Response fallbacks when offline
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v30';
+const CACHE_VERSION = 'timetable-pwa-v31';
 
 const PRECACHE_ASSETS = [
   './index.html',
@@ -25,10 +25,10 @@ const PRECACHE_ASSETS = [
   './js/time-engine.js',
   './js/icons.js',
   './js/app.js',
-  './icons/apple-touch-icon-180.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/favicon.svg',
+  './icons/apple-touch-icon-n-180.png',
+  './icons/icon-n-192.png',
+  './icons/icon-n-512.png',
+  './icons/favicon-n.svg',
   './icons/paper-grain.svg'
 ];
 
