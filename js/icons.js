@@ -132,6 +132,12 @@ export function icon(name, size = 20, className = '') {
     ban: `
       <circle cx="12" cy="12" r="8.5"/>
       <line x1="6.3" y1="17.7" x2="17.7" y2="6.3"/>
+    `,
+    marks: `
+      <rect x="4" y="3.5" width="16" height="17" rx="2.5"/>
+      <line x1="8" y1="8.5" x2="16" y2="8.5"/>
+      <line x1="8" y1="12.5" x2="13" y2="12.5"/>
+      <polyline points="8 16.5 10.2 14.5 12.2 16 16 12.5"/>
     `
   };
 

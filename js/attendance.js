@@ -956,8 +956,63 @@ export function previewSkipPct(stats, skipHours = 1) {
 }
 
 /**
+ * Computes official SASTRA Deemed University Continuous Internal Assessment (CIA)
+ * out of 50 (B.Tech R&R Rule 8.7):
+ * - Theory: Best 2 of 3 CIA tests (each /50 -> scaled to /20, max 40) + Internal/Assignment (/10) = /50
+ * - Lab:    Pre-Lab (10) + Observation (30) + Viva (10) = Internal (/50)
+ */
+export function computeCourseInternal(marks = {}, isLab = false) {
+  const m = marks && typeof marks === 'object' ? marks : {};
+  const hasInternal = typeof m.internal === 'number' && Number.isFinite(m.internal);
+
+  if (isLab) {
+    const labTotal = hasInternal ? Math.max(0, Math.min(50, Math.round(m.internal * 10) / 10)) : null;
+    return {
+      isLab: true,
+      hasAny: labTotal !== null,
+      ciaScaled: null,
+      internalPart: labTotal,
+      totalOutOf50: labTotal,
+      countedCias: [],
+      droppedCia: null,
+      enteredCiaCount: 0
+    };
+  }
+
+  const ciaEntries = [
+    { key: 'cia1', idx: 1, val: m.cia1 },
+    { key: 'cia2', idx: 2, val: m.cia2 },
+    { key: 'cia3', idx: 3, val: m.cia3 }
+  ].filter((item) => typeof item.val === 'number' && Number.isFinite(item.val));
+
+  const sorted = [...ciaEntries].sort((a, b) => b.val - a.val);
+  const counted = sorted.slice(0, 2);
+  const dropped = sorted.length === 3 ? sorted[2].key : null;
+
+  // Each CIA test is out of 50 and carries 20 marks weightage (x 0.4); best 2 = max 40
+  const ciaScaledRaw = counted.reduce((sum, item) => sum + Math.max(0, Math.min(50, item.val)) * 0.4, 0);
+  const ciaScaled = ciaEntries.length > 0 ? Math.round(ciaScaledRaw * 10) / 10 : null;
+  const internalPart = hasInternal ? Math.max(0, Math.min(10, Math.round(m.internal * 10) / 10)) : null;
+  const hasAny = ciaScaled !== null || internalPart !== null;
+  const totalOutOf50 = hasAny
+    ? Math.min(50, Math.round(((ciaScaled || 0) + (internalPart || 0)) * 10) / 10)
+    : null;
+
+  return {
+    isLab: false,
+    hasAny,
+    ciaScaled,
+    internalPart,
+    totalOutOf50,
+    countedCias: counted.map((c) => c.key),
+    droppedCia: dropped,
+    enteredCiaCount: ciaEntries.length
+  };
+}
+
+/**
  * Computes required End Semester Exam (ESE) marks for each SASTRA grade (S/A+/A/B/C/D)
- * given the student's CIA score out of 50 (official 50% CIA + 50% ESE weightage).
+ * given the student's CIA score out of 50 (official 50% CIA + 50% ESE weightage, pass >= 50).
  */
 export function calculateEseTargets(ciaOutOf50) {
   if (ciaOutOf50 === null || ciaOutOf50 === undefined || !Number.isFinite(Number(ciaOutOf50))) {
@@ -965,14 +1020,16 @@ export function calculateEseTargets(ciaOutOf50) {
   }
   const cia = Math.max(0, Math.min(50, Number(ciaOutOf50)));
   return SASTRA_GRADES.map((g) => {
-    const need50 = Math.max(0, Math.ceil((g.minTotal - cia) * 2) / 2);
-    const need100 = Math.round(need50 * 2);
-    const status = need50 <= 0 ? 'locked' : need50 > 50 ? 'unreachable' : 'reachable';
+    const rawDiff = Math.max(0, g.minTotal - cia);
+    const need100Raw = Math.ceil(rawDiff * 2);
+    const need50Raw = Math.round((need100Raw / 2) * 10) / 10;
+    const status = need100Raw <= 0 ? 'locked' : need100Raw > 100 ? 'unreachable' : 'reachable';
     return {
       ...g,
-      need50: Math.min(50, need50),
-      need100: Math.min(100, need100),
-      rawNeed50: need50,
+      need50: Math.min(50, need50Raw),
+      need100: Math.min(100, need100Raw),
+      rawNeed50: need50Raw,
+      rawNeed100: need100Raw,
       status
     };
   });

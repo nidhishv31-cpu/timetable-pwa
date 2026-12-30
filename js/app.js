@@ -19,12 +19,14 @@ import {
   unsubscribeDevicePush
 } from './push-client.js';
 import {
+  SASTRA_GRADES,
   SASTRA_POLICY,
   SEMESTER_START_ISO,
   buildDayAttendanceMap,
   buildShareSummaryText,
   calculateEseTargets,
   computeCourseAttendance,
+  computeCourseInternal,
   computeOverallAttendance,
   createAttendanceStore,
   getNextCiaCountdown,
@@ -197,7 +199,7 @@ const cloudSync = createCloudSync({
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const SAFE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
-const VALID_TABS = new Set(['today', 'week', 'calendar', 'courses', 'friends']);
+const VALID_TABS = new Set(['today', 'week', 'calendar', 'courses', 'marks', 'friends']);
 
 const appState = {
   schedule: null,
@@ -601,6 +603,7 @@ function renderHeader(schedule, clock, atmo) {
     week: 'Week',
     calendar: 'Calendar',
     courses: 'Courses',
+    marks: 'Marks',
     friends: "Friends' Timetable"
   };
 
@@ -622,6 +625,8 @@ function renderHeader(schedule, clock, atmo) {
   if (appState.activeTab === 'courses') {
     const targetPct = attendanceStore.getState().targetPct || 75;
     subtitleText = `Section ${escapeHtml(schedule.meta.section)} · ${targetPct}% SASTRA Rule`;
+  } else if (appState.activeTab === 'marks') {
+    subtitleText = 'SASTRA B.Tech · 50% CIA + 50% ESE';
   } else if (appState.activeTab === 'calendar' && appState.calendar) {
     const semLabel = appState.calendar.semesters.even?.label || 'Even Sem 2027';
     subtitleText = `${escapeHtml(semLabel)} · ${escapeHtml(appState.calendar.meta.programme)}`;
@@ -2252,6 +2257,318 @@ function renderFriendsView(schedule, clock) {
 }
 
 /* ==========================================================================
+   Marks Tab View (SASTRA B.Tech CIA 1/2/3, Internal & ESE Target Calculator)
+   ========================================================================== */
+
+function renderEseTargetPanelHtml(calc) {
+  if (!calc || !calc.hasAny || calc.totalOutOf50 === null) {
+    return `
+      <p class="sheet-helper" style="margin-top:8px">
+        ${
+          calc && calc.isLab
+            ? 'Enter your Lab Internal score (/50 = Pre-Lab 10 + Observation 30 + Viva 10) to see required End Sem (ESE) marks.'
+            : 'Enter CIA 1, 2, 3 (/50 each — best 2 scaled to /40) and Internal (/10) to see required End Sem (ESE) marks.'
+        }
+      </p>
+    `;
+  }
+
+  const ciaScore = calc.totalOutOf50;
+  const targets = calculateEseTargets(ciaScore);
+  const passTarget = targets.find((t) => t.grade === 'D');
+  const maxTotal = Math.round((ciaScore + 50) * 10) / 10;
+  const bestAchievable = SASTRA_GRADES.find((g) => maxTotal >= g.minTotal);
+
+  const breakdownText = calc.isLab
+    ? `Lab Internal: ${ciaScore.toFixed(1)}/50`
+    : `Best 2 of 3 CIAs: ${(calc.ciaScaled || 0).toFixed(1)}/40 + Internal: ${(calc.internalPart || 0).toFixed(1)}/10 = ${ciaScore.toFixed(1)}/50`;
+
+  const rowsHtml = targets
+    .map((t) => {
+      const badge =
+        t.status === 'locked'
+          ? 'Secured'
+          : t.status === 'unreachable'
+            ? '>100'
+            : `${t.need100}/100`;
+      const sub =
+        t.status === 'reachable' ? ` <small class="ese-sub">(${t.need50}/50)</small>` : '';
+      return `
+        <div class="ese-row ${
+          t.status === 'unreachable'
+            ? 'ese-row--muted'
+            : t.grade === 'D'
+              ? 'ese-row--pass'
+              : ''
+        }">
+          <span class="ese-grade mono">${escapeHtml(t.grade)} <small>${t.minTotal}%+</small></span>
+          <span class="ese-need mono">${escapeHtml(badge)}${sub}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const passNote =
+    passTarget && passTarget.status === 'locked'
+      ? `Pass (D) secured · Max grade with 100/100 ESE: ${bestAchievable ? bestAchievable.grade : 'D'}`
+      : passTarget && passTarget.status === 'reachable'
+        ? `Need ${passTarget.need100}/100 (${passTarget.need50}/50) in ESE to pass · Max possible: ${
+            bestAchievable ? bestAchievable.grade : 'D'
+          }`
+        : 'Pass requires supplementary exam formula M = max(I + E, 2E).';
+
+  const lowCiaNote =
+    ciaScore < 25
+      ? `<p class="sheet-helper" style="margin-top:4px;color:var(--cal-cia)">Low CIA (&lt;25/50): In supplementary exams, SASTRA applies M = max(I + E, 2E).</p>`
+      : '';
+
+  return `
+    <div class="ese-box">
+      <div class="ese-head">
+        <span>ESE Marks Needed (/100)</span>
+        <span class="mono">${ciaScore.toFixed(1)}/50 CIA</span>
+      </div>
+      <p class="marks-breakdown mono">${escapeHtml(breakdownText)}</p>
+      <div class="ese-grid">${rowsHtml}</div>
+      <p class="sheet-helper" style="margin-top:6px">${escapeHtml(passNote)}</p>
+      ${lowCiaNote}
+    </div>
+  `;
+}
+
+function renderMarksView(schedule) {
+  const attState = attendanceStore.getState();
+  const marksMap = attState.marks || {};
+  const courses = Object.values(schedule.courses).sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'lab' ? 1 : -1;
+    return a.code.localeCompare(b.code);
+  });
+
+  const computedList = courses.map((course) => {
+    const m = marksMap[course.code] || { cia1: '', cia2: '', cia3: '', internal: '' };
+    const isLab = course.type === 'lab';
+    const calc = computeCourseInternal(m, isLab);
+    return { course, marks: m, isLab, calc };
+  });
+
+  const entered = computedList.filter((item) => item.calc.hasAny && item.calc.totalOutOf50 !== null);
+  const avgInternal =
+    entered.length > 0
+      ? entered.reduce((sum, item) => sum + item.calc.totalOutOf50, 0) / entered.length
+      : null;
+
+  const avgToneColor =
+    avgInternal === null
+      ? 'var(--text-primary)'
+      : avgInternal >= 38
+        ? 'var(--status-live)'
+        : avgInternal >= 25
+          ? 'var(--accent)'
+          : 'var(--cal-cia)';
+
+  const summaryHtml = `
+    <section class="att-summary-card marks-summary-card" aria-label="Marks overview">
+      <div class="att-summary-top">
+        <div>
+          <span class="att-summary-kicker">SASTRA Internal Average</span>
+          <div class="att-summary-pct mono" style="color:${avgToneColor}">${
+            avgInternal !== null ? `${avgInternal.toFixed(1)}<span class="marks-denom">/50</span>` : '—'
+          }</div>
+        </div>
+        <div class="marks-summary-meta">
+          <span class="att-band-pill ${
+            entered.length > 0 ? 'att-band-pill--live' : ''
+          } mono">${entered.length}/${courses.length} tracked</span>
+          <span class="marks-rule-sub mono">Pass ≥ 50/100</span>
+        </div>
+      </div>
+      <p class="sheet-helper" style="margin-top:6px">
+        Theory: Best 2 of 3 CIAs (40) + Internal (10) = 50 · Labs: 50 Internal · ESE: 100 scaled to 50.
+      </p>
+    </section>
+  `;
+
+  const cardsHtml = computedList
+    .map(({ course, marks, isLab, calc }) => {
+      const accent = getCourseRailVar(course.code);
+      const pillText =
+        calc.totalOutOf50 !== null ? `${calc.totalOutOf50.toFixed(1)} / 50` : 'Not entered';
+      const pillCls =
+        calc.totalOutOf50 === null
+          ? ''
+          : calc.totalOutOf50 >= 38
+            ? 'att-band-pill--live'
+            : calc.totalOutOf50 >= 25
+              ? ''
+              : 'att-band-pill--danger';
+
+      const ciaTag = (key) => {
+        if (calc.droppedCia === key) return ' <em class="cia-tag cia-tag--drop">Dropped</em>';
+        if (calc.enteredCiaCount === 3 && calc.countedCias.includes(key)) {
+          return ' <em class="cia-tag cia-tag--best">Best 2</em>';
+        }
+        return '';
+      };
+
+      const inputsHtml = isLab
+        ? `
+          <div class="marks-grid marks-grid--lab">
+            <label class="baseline-field">
+              <span>Lab Internal (/50)</span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="50"
+                name="internal"
+                class="text-input mono"
+                placeholder="0–50"
+                value="${marks.internal === null || marks.internal === '' ? '' : marks.internal}"
+              >
+            </label>
+          </div>
+        `
+        : `
+          <div class="marks-grid">
+            <label class="baseline-field ${calc.droppedCia === 'cia1' ? 'baseline-field--muted' : ''}">
+              <span>CIA 1 <small>/50</small>${ciaTag('cia1')}</span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="50"
+                name="cia1"
+                class="text-input mono"
+                placeholder="—"
+                value="${marks.cia1 === null || marks.cia1 === '' ? '' : marks.cia1}"
+              >
+            </label>
+            <label class="baseline-field ${calc.droppedCia === 'cia2' ? 'baseline-field--muted' : ''}">
+              <span>CIA 2 <small>/50</small>${ciaTag('cia2')}</span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="50"
+                name="cia2"
+                class="text-input mono"
+                placeholder="—"
+                value="${marks.cia2 === null || marks.cia2 === '' ? '' : marks.cia2}"
+              >
+            </label>
+            <label class="baseline-field ${calc.droppedCia === 'cia3' ? 'baseline-field--muted' : ''}">
+              <span>CIA 3 <small>/50</small>${ciaTag('cia3')}</span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="50"
+                name="cia3"
+                class="text-input mono"
+                placeholder="—"
+                value="${marks.cia3 === null || marks.cia3 === '' ? '' : marks.cia3}"
+              >
+            </label>
+            <label class="baseline-field">
+              <span>Internal <small>/10</small></span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="10"
+                name="internal"
+                class="text-input mono"
+                placeholder="—"
+                value="${marks.internal === null || marks.internal === '' ? '' : marks.internal}"
+              >
+            </label>
+          </div>
+        `;
+
+      return `
+        <article class="course-card marks-course-card" style="--rail-color:${accent}">
+          <div class="course-card-top">
+            <div>
+              <span class="course-code mono">${escapeHtml(course.code)}</span>
+              <span class="marks-type-chip">${isLab ? 'Practical' : 'Theory'}</span>
+            </div>
+            <span class="att-band-pill ${pillCls} mono marks-total-pill" data-marks-pill="${escapeHtml(
+              course.code
+            )}">${escapeHtml(pillText)}</span>
+          </div>
+          <h3 class="class-title" style="margin-bottom:8px">${escapeHtml(course.title)}</h3>
+          <form class="marks-tab-form" data-course="${escapeHtml(course.code)}" data-lab="${
+            isLab ? '1' : '0'
+          }">
+            ${inputsHtml}
+            <div class="btn-row" style="margin-top:8px">
+              <button type="submit" class="btn-secondary btn-full">Save ${escapeHtml(
+                course.shortTitle || course.code
+              )} Marks</button>
+            </div>
+          </form>
+          <div class="marks-live-panel" data-marks-panel="${escapeHtml(course.code)}">
+            ${renderEseTargetPanelHtml(calc)}
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  const gradeScaleRows = [
+    ...SASTRA_GRADES.map((g, i) => {
+      const prevMax = i === 0 ? 100 : SASTRA_GRADES[i - 1].minTotal - 1;
+      const range = i === 0 ? `≥ ${g.minTotal}%` : `${g.minTotal}% – ${prevMax}%`;
+      return `
+        <div class="marks-grade-row">
+          <span class="mono marks-grade-letter">${escapeHtml(g.grade)}</span>
+          <span class="mono">${escapeHtml(range)}</span>
+          <span class="mono">${g.points} pts</span>
+          <span>${escapeHtml(g.desc)}</span>
+        </div>
+      `;
+    }),
+    `
+      <div class="marks-grade-row marks-grade-row--fail">
+        <span class="mono marks-grade-letter">F</span>
+        <span class="mono">&lt; 50%</span>
+        <span class="mono">2 pts</span>
+        <span>Fail</span>
+      </div>
+    `
+  ].join('');
+
+  const rulesCardHtml = `
+    <section class="course-card marks-rules-card" aria-label="Official SASTRA examination criteria">
+      <div class="course-card-top">
+        <span class="course-code mono">SASTRA.EDU · OFFICIAL CRITERIA</span>
+        <span class="marks-type-chip">B.Tech R&amp;R</span>
+      </div>
+      <h3 class="class-title" style="margin-bottom:8px">SASTRA Examination &amp; Grading Rules</h3>
+      <ul class="marks-rules-list">
+        <li><strong>50 / 50 Weightage:</strong> 50 marks Continuous Internal Assessment (CIA) + 50 marks End Semester Exam (ESE written for 100, scaled to 50).</li>
+        <li><strong>Theory CIA (50):</strong> Best 2 out of 3 CIA tests (40 marks — each test /50 scaled to /20) + Assignment, Seminar &amp; Quiz (10 marks).</li>
+        <li><strong>Lab / Practical CIA (50):</strong> Pre-Lab (10) + Experimental Work &amp; Observations (30) + Viva-Voce (10).</li>
+        <li><strong>Passing Minimum:</strong> Minimum <strong>50% aggregate</strong> (CIA + ESE ≥ 50/100, Grade D).</li>
+        <li><strong>Supplementary / Arrear Formula:</strong> <code>M = max(I + E, 2E)</code> where <code>I</code> = CIA (/50) and <code>E</code> = ESE (/50).</li>
+        <li><strong>Revaluation &amp; Classification:</strong> Apply within 72 hrs of results (theory only). Distinction ≥ 7.5 CGPA (first attempt), First Class ≥ 6.0 CGPA.</li>
+      </ul>
+      <div class="marks-grade-table" role="table" aria-label="SASTRA 10-point grading scale">
+        ${gradeScaleRows}
+      </div>
+    </section>
+  `;
+
+  viewEl.innerHTML = `
+    ${summaryHtml}
+    <div class="courses-list">
+      ${cardsHtml}
+    </div>
+    ${rulesCardHtml}
+  `;
+}
+
+/* ==========================================================================
    Bottom Navigation Bar (Only Re-renders When Active Tab Changes)
    ========================================================================== */
 
@@ -2264,6 +2581,7 @@ function renderTabBar(force = false) {
     { id: 'week', label: 'Week', iconName: 'week' },
     { id: 'calendar', label: 'Calendar', iconName: 'calendar' },
     { id: 'courses', label: 'Courses', iconName: 'courses' },
+    { id: 'marks', label: 'Marks', iconName: 'marks' },
     { id: 'friends', label: 'Friends', iconName: 'friends' }
   ];
 
@@ -2278,7 +2596,7 @@ function renderTabBar(force = false) {
           data-tab="${t.id}"
           aria-current="${active ? 'page' : 'false'}"
         >
-          ${icon(t.iconName, 21)}
+          ${icon(t.iconName, 20)}
           <span>${t.label}</span>
         </button>
       `;
@@ -2742,7 +3060,7 @@ function renderSheet() {
 
       <div class="sheet-section">
         <div class="sheet-status-foot">
-          <span>Section ${escapeHtml(appState.schedule.meta.section)} · 12h IST</span>
+          <span>Section ${escapeHtml(appState.schedule.meta.section)}</span>
           <span>${escapeHtml(appState.swStatus)}</span>
         </div>
       </div>
@@ -2950,19 +3268,9 @@ function renderSheet() {
       cia3: '',
       internal: ''
     };
-    const marksList = [marks.cia1, marks.cia2, marks.cia3].filter(
-      (v) => typeof v === 'number' && Number.isFinite(v)
-    );
-    const bestTwoSum =
-      marksList.length >= 2
-        ? [...marksList].sort((a, b) => b - a).slice(0, 2).reduce((s, v) => s + v, 0)
-        : marksList.length === 1
-          ? marksList[0]
-          : null;
-    const totalInternal =
-      bestTwoSum !== null || (typeof marks.internal === 'number' && Number.isFinite(marks.internal))
-        ? (bestTwoSum || 0) + (typeof marks.internal === 'number' ? marks.internal : 0)
-        : null;
+    const isLabCourse = course.type === 'lab';
+    const marksCalc = computeCourseInternal(marks, isLabCourse);
+    const totalInternal = marksCalc.totalOutOf50;
     const notesList = (attState.notes && attState.notes[code]) || [];
     const notesHtml =
       notesList.length > 0
@@ -3084,69 +3392,54 @@ function renderSheet() {
           <div class="sheet-label">
             <span>CIA Marks Tracker</span>
             <span class="mono" style="font-size:var(--text-xs);color:var(--text-tertiary)">${
-              totalInternal !== null ? `Sum ${totalInternal.toFixed(1)}` : 'Out of 50'
+              totalInternal !== null ? `${totalInternal.toFixed(1)} / 50` : 'Out of 50'
             }</span>
           </div>
-          <div class="marks-grid">
-            <label class="baseline-field">
-              <span>CIA 1</span>
-              <input type="number" step="0.5" min="0" max="50" id="mark-cia1" class="text-input mono" placeholder="—" value="${
-                marks.cia1 === null || marks.cia1 === '' ? '' : marks.cia1
-              }">
-            </label>
-            <label class="baseline-field">
-              <span>CIA 2</span>
-              <input type="number" step="0.5" min="0" max="50" id="mark-cia2" class="text-input mono" placeholder="—" value="${
-                marks.cia2 === null || marks.cia2 === '' ? '' : marks.cia2
-              }">
-            </label>
-            <label class="baseline-field">
-              <span>CIA 3</span>
-              <input type="number" step="0.5" min="0" max="50" id="mark-cia3" class="text-input mono" placeholder="—" value="${
-                marks.cia3 === null || marks.cia3 === '' ? '' : marks.cia3
-              }">
-            </label>
-            <label class="baseline-field">
-              <span>Internal</span>
-              <input type="number" step="0.5" min="0" max="50" id="mark-internal" class="text-input mono" placeholder="—" value="${
-                marks.internal === null || marks.internal === '' ? '' : marks.internal
-              }">
-            </label>
-          </div>
+          ${
+            isLabCourse
+              ? `
+                <div class="marks-grid marks-grid--lab">
+                  <label class="baseline-field">
+                    <span>Lab Internal <small>/50</small></span>
+                    <input type="number" step="0.5" min="0" max="50" id="mark-internal" class="text-input mono" placeholder="0–50" value="${
+                      marks.internal === null || marks.internal === '' ? '' : marks.internal
+                    }">
+                  </label>
+                </div>
+              `
+              : `
+                <div class="marks-grid">
+                  <label class="baseline-field">
+                    <span>CIA 1 <small>/50</small></span>
+                    <input type="number" step="0.5" min="0" max="50" id="mark-cia1" class="text-input mono" placeholder="—" value="${
+                      marks.cia1 === null || marks.cia1 === '' ? '' : marks.cia1
+                    }">
+                  </label>
+                  <label class="baseline-field">
+                    <span>CIA 2 <small>/50</small></span>
+                    <input type="number" step="0.5" min="0" max="50" id="mark-cia2" class="text-input mono" placeholder="—" value="${
+                      marks.cia2 === null || marks.cia2 === '' ? '' : marks.cia2
+                    }">
+                  </label>
+                  <label class="baseline-field">
+                    <span>CIA 3 <small>/50</small></span>
+                    <input type="number" step="0.5" min="0" max="50" id="mark-cia3" class="text-input mono" placeholder="—" value="${
+                      marks.cia3 === null || marks.cia3 === '' ? '' : marks.cia3
+                    }">
+                  </label>
+                  <label class="baseline-field">
+                    <span>Internal <small>/10</small></span>
+                    <input type="number" step="0.5" min="0" max="10" id="mark-internal" class="text-input mono" placeholder="—" value="${
+                      marks.internal === null || marks.internal === '' ? '' : marks.internal
+                    }">
+                  </label>
+                </div>
+              `
+          }
           <div class="btn-row">
             <button type="submit" class="btn-secondary btn-full">Save Marks</button>
           </div>
-          ${(() => {
-            const ciaScore = totalInternal !== null ? Math.min(50, totalInternal) : null;
-            if (ciaScore === null) {
-              return '<p class="sheet-helper">Enter your CIA marks (capped at 50) to see required End Sem (ESE) scores for S, A+, A, B, C &amp; D grades.</p>';
-            }
-            const targets = calculateEseTargets(ciaScore);
-            const rows = targets
-              .map((t) => {
-                const badge =
-                  t.status === 'locked'
-                    ? 'Locked'
-                    : t.status === 'unreachable'
-                      ? 'Needs >50'
-                      : `${t.need50}/50 (${t.need100}%)`;
-                return `<div class="ese-row ${t.status === 'unreachable' ? 'ese-row--muted' : ''}">
-                  <span class="ese-grade mono">${escapeHtml(t.grade)} <small>${t.minTotal}%+</small></span>
-                  <span class="ese-need mono">${escapeHtml(badge)}</span>
-                </div>`;
-              })
-              .join('');
-            return `
-              <div class="ese-box">
-                <div class="ese-head">
-                  <span>Target ESE Needed (CIA ${ciaScore.toFixed(1)}/50)</span>
-                  <span class="mono">50/50 split</span>
-                </div>
-                <div class="ese-grid">${rows}</div>
-                <p class="sheet-helper" style="margin-top:6px">Official SASTRA rule: total = CIA/50 + ESE/50 (arrear formula: max(I+E, 2E)).</p>
-              </div>
-            `;
-          })()}
+          ${renderEseTargetPanelHtml(marksCalc)}
         </div>
       </form>
 
@@ -3450,6 +3743,8 @@ function renderApp() {
     renderWeekView(appState.schedule, clock);
   } else if (appState.activeTab === 'calendar') {
     renderCalendarView(appState.calendar, clock);
+  } else if (appState.activeTab === 'marks') {
+    renderMarksView(appState.schedule);
   } else if (appState.activeTab === 'friends') {
     renderFriendsView(appState.schedule, clock);
   } else {
@@ -4306,6 +4601,60 @@ sheetDialogEl.addEventListener('submit', (event) => {
       renderSheet();
     }
   }
+});
+
+function readMarksFormValues(form) {
+  const parseField = (name) => {
+    const el = form.elements.namedItem(name);
+    if (!el || el.value === '' || el.value === null) return null;
+    const n = Number(el.value);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    cia1: parseField('cia1'),
+    cia2: parseField('cia2'),
+    cia3: parseField('cia3'),
+    internal: parseField('internal')
+  };
+}
+
+// Live in-place ESE target preview as the user types in the Marks tab (zero focus loss)
+viewEl.addEventListener('input', (event) => {
+  const form = event.target && event.target.closest ? event.target.closest('.marks-tab-form') : null;
+  if (!form) return;
+  const code = form.dataset.course;
+  const isLab = form.dataset.lab === '1';
+  if (!code) return;
+
+  const calc = computeCourseInternal(readMarksFormValues(form), isLab);
+  const panel = viewEl.querySelector(`[data-marks-panel="${code}"]`);
+  if (panel) {
+    panel.innerHTML = renderEseTargetPanelHtml(calc);
+  }
+  const pill = viewEl.querySelector(`[data-marks-pill="${code}"]`);
+  if (pill) {
+    pill.textContent = calc.totalOutOf50 !== null ? `${calc.totalOutOf50.toFixed(1)} / 50` : 'Not entered';
+    pill.classList.toggle('att-band-pill--live', calc.totalOutOf50 !== null && calc.totalOutOf50 >= 38);
+    pill.classList.toggle('att-band-pill--danger', calc.totalOutOf50 !== null && calc.totalOutOf50 < 25);
+  }
+});
+
+viewEl.addEventListener('submit', (event) => {
+  const form = event.target && event.target.closest ? event.target.closest('.marks-tab-form') : null;
+  if (!form) return;
+  event.preventDefault();
+  const code = form.dataset.course;
+  if (!code) return;
+  const isLab = form.dataset.lab === '1';
+  const vals = readMarksFormValues(form);
+  attendanceStore.setCourseMarks(code, {
+    cia1: isLab ? '' : vals.cia1 === null ? '' : Math.max(0, Math.min(50, vals.cia1)),
+    cia2: isLab ? '' : vals.cia2 === null ? '' : Math.max(0, Math.min(50, vals.cia2)),
+    cia3: isLab ? '' : vals.cia3 === null ? '' : Math.max(0, Math.min(50, vals.cia3)),
+    internal:
+      vals.internal === null ? '' : Math.max(0, Math.min(isLab ? 50 : 10, vals.internal))
+  });
+  showToast(`${code} marks saved`);
 });
 
 // Swipe Left / Right gesture on Today view to step days smoothly

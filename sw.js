@@ -7,7 +7,7 @@
    - Guaranteed non-null Response fallbacks when offline
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v35';
+const CACHE_VERSION = 'timetable-pwa-v36';
 
 const PRECACHE_ASSETS = [
   './index.html',
