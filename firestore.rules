@@ -13,21 +13,32 @@ rules_version = '2';
 //       Owner identifier matching the document ID and authenticated user.
 //   - version: int (required, must equal 1)
 //       Schema version for the persisted timetable/attendance state.
-//   - targetPct: number (required, must be 75 or 80)
+//   - targetPct: int (required, must be 75 or 80)
 //       User's attendance target percentage under SASTRA policy.
-//   - records: map (required, size <= 500)
-//       Attendance records map keyed by `YYYY-MM-DD|COURSE|slots`.
+//   - records: map (required, size <= 750)
+//       Attendance records map keyed by `YYYY-MM-DD|COURSE|slots`
+//       (supports a full 75-working-day semester with 7+ sessions/day).
 //   - baselines: map (required, size <= 20)
-//       Optional prior attendance adjustments keyed by course code.
+//       Optional prior attendance adjustments keyed by course code
+//       (keys kept dynamic to support future semesters via schedule.json).
 //   - marks: map (required, size <= 20)
-//       Optional CIA marks keyed by course code.
+//       Optional CIA marks keyed by course code
+//       (keys kept dynamic to support future semesters via schedule.json).
 //   - notes: map (required, size <= 20)
-//       Optional quick checklist notes keyed by course code.
-//   - prefs: map (optional, size <= 10, allowed keys: theme, glassTint,
-//       labBatch, customVenues, previewMinutes, reminderEnabled)
-//       UI and timetable preferences.
-//   - updatedAt: timestamp or string (optional, string size 1..40)
-//       Last modification timestamp (server timestamp or ISO 8601 string).
+//       Optional quick checklist notes keyed by course code
+//       (keys kept dynamic to support future semesters via schedule.json).
+//   - prefs: map (optional, allowed keys: theme, glassTint, labBatch,
+//       customVenues, previewMinutes, reminderEnabled)
+//       UI and timetable preferences:
+//         * theme: string (optional, 'auto' | 'light' | 'dark' | 'glass')
+//         * glassTint: string (optional, 'slate' | 'indigo' | 'mist')
+//         * labBatch: string (optional, 'both' | 'mon-fpga' | 'mon-mw')
+//         * customVenues: map (optional, size <= 20)
+//         * previewMinutes: null or int (optional, 0..1439, kept for legacy docs)
+//         * reminderEnabled: bool (optional)
+//   - updatedAt: timestamp or string (required)
+//       Last modification timestamp: either server timestamp (== request.time)
+//       or strict ISO-8601 UTC string (size <= 30, YYYY-MM-DDTHH:MM:SS(.sss)?Z).
 //
 // ===============================================================
 // Access Matrix
@@ -36,8 +47,8 @@ rules_version = '2';
 // Path: /users/{userId}
 //   - get:    owner only (request.auth != null && request.auth.uid == userId)
 //   - list:   denied (false — no user discovery needed)
-//   - create: owner only, uid == userId, passes isValidUserData()
-//   - update: owner only, uid immutable, passes isValidUserData()
+//   - create: owner only, passes isValidUserData(), uid == userId == request.auth.uid
+//   - update: owner only, passes isValidUserData(), uid immutable, uid == userId
 //   - delete: owner only
 //
 // All other paths (/{document=**}):
@@ -62,6 +73,12 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Verify the uid field is present and matches the authenticated user on create
+    function uidUnchanged() {
+      return ('uid' in request.resource.data) &&
+        request.resource.data.uid == request.auth.uid;
+    }
+
     // Ensure the uid field is present and unchanged on update
     function uidNotModified() {
       return ('uid' in request.resource.data) &&
@@ -79,19 +96,20 @@ service cloud.firestore {
       return data.keys().hasOnly(fields);
     }
 
-    // Validate optional updatedAt field (timestamp or bounded ISO string)
+    // Validate required updatedAt field (server timestamp or strict ISO-8601 UTC string)
     function isValidUpdatedAt(data) {
-      return !('updatedAt' in data) ||
-        data.updatedAt is timestamp ||
-        (data.updatedAt is string &&
-          data.updatedAt.size() >= 1 &&
-          data.updatedAt.size() <= 40);
+      return ('updatedAt' in data) &&
+        (
+          (data.updatedAt is timestamp && data.updatedAt == request.time) ||
+          (data.updatedAt is string &&
+            data.updatedAt.size() <= 30 &&
+            data.updatedAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$'))
+        );
     }
 
     // Validate optional prefs map structure and value domains
     function isValidPrefs(prefs) {
       return prefs is map &&
-        prefs.size() <= 10 &&
         prefs.keys().hasOnly([
           'theme',
           'glassTint',
@@ -101,16 +119,19 @@ service cloud.firestore {
           'reminderEnabled'
         ]) &&
         (!('theme' in prefs) ||
-          prefs.theme in ['auto', 'light', 'dark', 'glass']) &&
+          (prefs.theme is string &&
+            prefs.theme in ['auto', 'light', 'dark', 'glass'])) &&
         (!('glassTint' in prefs) ||
-          prefs.glassTint in ['slate', 'indigo', 'mist']) &&
+          (prefs.glassTint is string &&
+            prefs.glassTint in ['slate', 'indigo', 'mist'])) &&
         (!('labBatch' in prefs) ||
-          prefs.labBatch in ['both', 'mon-fpga', 'mon-mw']) &&
+          (prefs.labBatch is string &&
+            prefs.labBatch in ['both', 'mon-fpga', 'mon-mw'])) &&
         (!('customVenues' in prefs) ||
           (prefs.customVenues is map && prefs.customVenues.size() <= 20)) &&
         (!('previewMinutes' in prefs) ||
           prefs.previewMinutes == null ||
-          (prefs.previewMinutes is number &&
+          (prefs.previewMinutes is int &&
             prefs.previewMinutes >= 0 &&
             prefs.previewMinutes < 1440)) &&
         (!('reminderEnabled' in prefs) ||
@@ -129,7 +150,8 @@ service cloud.firestore {
         'records',
         'baselines',
         'marks',
-        'notes'
+        'notes',
+        'updatedAt'
       ];
       let allowedFields = [
         'uid',
@@ -150,10 +172,10 @@ service cloud.firestore {
         data.uid.size() <= 128 &&
         data.version is int &&
         data.version == 1 &&
-        data.targetPct is number &&
+        data.targetPct is int &&
         (data.targetPct == 75 || data.targetPct == 80) &&
         data.records is map &&
-        data.records.size() <= 500 &&
+        data.records.size() <= 750 &&
         data.baselines is map &&
         data.baselines.size() <= 20 &&
         data.marks is map &&
@@ -174,15 +196,17 @@ service cloud.firestore {
       allow list: if false;
 
       // Owner-only creation with strict schema & UID binding
+      // Validate schema before indexing uid so a missing uid cleanly returns false
       allow create: if isOwner(userId) &&
-        request.resource.data.uid == userId &&
-        isValidUserData(request.resource.data);
+        isValidUserData(request.resource.data) &&
+        uidUnchanged() &&
+        request.resource.data.uid == userId;
 
-      // Owner-only update with immutable UID & full validator re-check
+      // Owner-only update with full validator re-check & immutable UID
       allow update: if isOwner(userId) &&
+        isValidUserData(request.resource.data) &&
         uidNotModified() &&
-        request.resource.data.uid == userId &&
-        isValidUserData(request.resource.data);
+        request.resource.data.uid == userId;
 
       // Owner-only deletion
       allow delete: if isOwner(userId);

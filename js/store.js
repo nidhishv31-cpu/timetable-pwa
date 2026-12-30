@@ -33,11 +33,14 @@ function sanitizeCustomVenues(rawVenues) {
   if (!rawVenues || typeof rawVenues !== 'object' || Array.isArray(rawVenues)) {
     return clean;
   }
+  let count = 0;
   for (const key of Object.keys(rawVenues)) {
+    if (count >= 20) break;
     if (FORBIDDEN_KEYS.has(key) || !SAFE_COURSE_CODE_RE.test(key)) continue;
     const sanitized = sanitizeVenueText(rawVenues[key]);
     if (sanitized) {
       clean[key] = sanitized;
+      count += 1;
     }
   }
   return clean;

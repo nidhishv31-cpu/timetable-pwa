@@ -110,7 +110,9 @@ function clampMark(val, max = 50) {
 function sanitizeMarks(raw) {
   const clean = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  let count = 0;
   for (const code of Object.keys(raw)) {
+    if (count >= 20) break;
     if (!SAFE_CODE_RE.test(code)) continue;
     const m = raw[code];
     if (!m || typeof m !== 'object') continue;
@@ -122,6 +124,7 @@ function sanitizeMarks(raw) {
     };
     if (entry.cia1 !== null || entry.cia2 !== null || entry.cia3 !== null || entry.internal !== null) {
       clean[code] = entry;
+      count += 1;
     }
   }
   return clean;
@@ -130,7 +133,9 @@ function sanitizeMarks(raw) {
 function sanitizeNotes(raw) {
   const clean = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  let count = 0;
   for (const code of Object.keys(raw)) {
+    if (count >= 20) break;
     if (!SAFE_CODE_RE.test(code)) continue;
     const list = raw[code];
     if (!Array.isArray(list)) continue;
@@ -145,7 +150,10 @@ function sanitizeNotes(raw) {
           : `n_${Date.now().toString(36)}_${items.length}`;
       items.push({ id, text, done: Boolean(item.done) });
     }
-    if (items.length > 0) clean[code] = items;
+    if (items.length > 0) {
+      clean[code] = items;
+      count += 1;
+    }
   }
   return clean;
 }
@@ -153,7 +161,9 @@ function sanitizeNotes(raw) {
 function sanitizeRecords(raw) {
   const clean = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  let count = 0;
   for (const key of Object.keys(raw)) {
+    if (count >= 750) break;
     if (!SAFE_KEY_RE.test(key)) continue;
     const isoDate = key.slice(0, 10);
     if (!isAttendanceDateAllowed(isoDate)) continue;
@@ -168,6 +178,7 @@ function sanitizeRecords(raw) {
       entry.updatedAt = Math.round(rec.updatedAt);
     }
     clean[key] = entry;
+    count += 1;
   }
   return clean;
 }
@@ -175,7 +186,9 @@ function sanitizeRecords(raw) {
 function sanitizeBaselines(raw) {
   const clean = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  let count = 0;
   for (const code of Object.keys(raw)) {
+    if (count >= 20) break;
     if (!SAFE_CODE_RE.test(code)) continue;
     const b = raw[code];
     if (!b || typeof b !== 'object') continue;
@@ -189,6 +202,7 @@ function sanitizeBaselines(raw) {
         : 0;
     if (conducted > 0 || attended > 0) {
       clean[code] = { attended, conducted };
+      count += 1;
     }
   }
   return clean;

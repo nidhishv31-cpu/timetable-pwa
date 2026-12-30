@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Offline-first college timetable for Section E, Vidyut Vihar.">
-  <meta name="referrer" content="no-referrer">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://lh3.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src 'self' https://timetable-ece69.firebaseapp.com https://accounts.google.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://lh3.googleusercontent.com; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.gstatic.com https://apis.google.com https://timetable-ece69.firebaseapp.com; frame-src 'self' https://timetable-ece69.firebaseapp.com https://accounts.google.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
   >
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#FFF0E3" id="meta-theme-color">
@@ -23,20 +23,20 @@
   <title>Timetable · Section E</title>
 
   <!-- External render-blocking theme bootstrap (strict CSP compliant, zero FOUC) -->
-  <script src="./js/theme-init.js?v=20"></script>
+  <script src="./js/theme-init.js?v=21"></script>
 
   <!-- Preload critical data & ES modules to eliminate network waterfall -->
   <link rel="preload" href="./schedule.json" as="fetch" crossorigin="anonymous">
   <link rel="preload" href="./calendar.json" as="fetch" crossorigin="anonymous">
-  <link rel="modulepreload" href="./js/app.js?v=20">
+  <link rel="modulepreload" href="./js/app.js?v=21">
   <link rel="modulepreload" href="./js/store.js">
   <link rel="modulepreload" href="./js/attendance.js">
   <link rel="modulepreload" href="./js/firebase-sync.js">
   <link rel="modulepreload" href="./js/time-engine.js">
   <link rel="modulepreload" href="./js/icons.js">
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20">
-  <link rel="stylesheet" href="./styles/app.css?v=20">
+  <link rel="stylesheet" href="./styles/tokens.css?v=21">
+  <link rel="stylesheet" href="./styles/app.css?v=21">
 </head>
 <body>
   <div class="app-shell" id="app-shell">
@@ -59,6 +59,6 @@
     aria-hidden="true"
   ></section>
 
-  <script type="module" src="./js/app.js?v=20"></script>
+  <script type="module" src="./js/app.js?v=21"></script>
 </body>
 </html>

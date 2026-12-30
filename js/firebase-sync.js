@@ -12,14 +12,15 @@ const FIREBASE_APP_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERS
 const FIREBASE_AUTH_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-auth.js`;
 const FIREBASE_FIRESTORE_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-firestore.js`;
 
+// Public Firebase Web App config (not a server secret).
+// Protected via GCP API Key HTTP referrer + API restrictions (Auth & Firestore only)
+// and owner-only Firestore Security Rules.
 const FIREBASE_CONFIG = Object.freeze({
   apiKey: 'AIzaSyBPfsyAIVJOKnDeAuqm4wawsod0fJ2R8fg',
   authDomain: 'timetable-ece69.firebaseapp.com',
   projectId: 'timetable-ece69',
-  storageBucket: 'timetable-ece69.firebasestorage.app',
   messagingSenderId: '810100344918',
   appId: '1:810100344918:web:1f2b3b35e78039824d13f7',
-  measurementId: 'G-2G0QN7Z6YV',
   firestoreDatabaseId: '(default)'
 });
 
