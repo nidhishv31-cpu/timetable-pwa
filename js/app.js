@@ -2482,6 +2482,25 @@ function renderSheet() {
       </div>
 
       <div class="sheet-section">
+        <div class="sheet-label">
+          <span>App Updates</span>
+          <span class="mono" style="font-size:var(--text-xs);color:${
+            appState.waitingSw ? 'var(--accent)' : 'var(--text-tertiary)'
+          }">${escapeHtml(appState.waitingSw ? 'Update ready' : appState.swStatus)}</span>
+        </div>
+        <button
+          type="button"
+          class="btn-secondary btn-full"
+          id="force-refresh-btn"
+          data-action="force-refresh-app"
+        >
+          ${icon('refresh', 15)}
+          <span>${appState.waitingSw ? 'Install Update & Refresh' : 'Refresh & Check for Updates'}</span>
+        </button>
+        <p class="sheet-helper">Fetches the latest deployed version and refreshes cached app files. Your attendance, notes, and theme stay safe.</p>
+      </div>
+
+      <div class="sheet-section">
         <div class="sheet-status-foot">
           <span>Section ${escapeHtml(appState.schedule.meta.section)} · 12h IST</span>
           <span>${escapeHtml(appState.swStatus)}</span>
@@ -3760,6 +3779,11 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  if (action === 'force-refresh-app') {
+    forceRefreshApp(target);
+    return;
+  }
+
   if (action === 'cloud-sign-in') {
     cloudSync.signInWithGoogle();
     return;
@@ -4075,6 +4099,72 @@ async function registerServiceWorker() {
       reg.active || reg.installing || reg.waiting ? 'Offline cache ready' : 'Service worker active';
   } catch {
     appState.swStatus = 'Online only';
+  }
+}
+
+async function forceRefreshApp(triggerBtn = null) {
+  if (triggerBtn) triggerBtn.disabled = true;
+
+  // Offline guard: never wipe offline caches when the user has no connection
+  if (navigator.onLine === false) {
+    if (triggerBtn) triggerBtn.disabled = false;
+    showToast('Offline · Reconnect to refresh');
+    return;
+  }
+
+  showToast('Checking for latest version…', { sticky: true });
+
+  try {
+    const probe = await fetch('./sw.js', { cache: 'no-store', credentials: 'same-origin' });
+    if (!probe.ok) throw new Error('Network unavailable');
+  } catch {
+    if (triggerBtn) triggerBtn.disabled = false;
+    showToast('Offline · Reconnect to refresh');
+    return;
+  }
+
+  try {
+    // 1. Trigger a fresh Service Worker update check and activate any waiting worker
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration('./');
+      if (reg) {
+        await reg.update().catch(() => {});
+        const waiting = reg.waiting || appState.waitingSw;
+        if (waiting) {
+          userTriggeredSwUpdate = true;
+          waiting.postMessage({ type: 'SKIP_WAITING' });
+        } else if (reg.installing) {
+          await new Promise((resolve) => {
+            const worker = reg.installing;
+            const timer = window.setTimeout(resolve, 2500);
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'installed') {
+                window.clearTimeout(timer);
+                userTriggeredSwUpdate = true;
+                worker.postMessage({ type: 'SKIP_WAITING' });
+                resolve();
+              } else if (worker.state === 'redundant') {
+                window.clearTimeout(timer);
+                resolve();
+              }
+            });
+          });
+        }
+      }
+    }
+
+    // 2. Clear cached app shell & JSON entries so every file reloads fresh (localStorage stays intact)
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+  } catch {
+    // Fall through to hard reload even if SW/Cache API throws
+  }
+
+  if (!refreshingForSw) {
+    refreshingForSw = true;
+    window.location.reload();
   }
 }
 
