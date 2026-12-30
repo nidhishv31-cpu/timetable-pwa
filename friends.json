@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "friends": [
+    {
+      "id": "sanjana",
+      "name": "Sanjana",
+      "section": "D",
+      "building": "Vidyut Vihar",
+      "weekly": {
+        "mon": {
+          "1": { "courses": ["ECE316R01"] },
+          "2": { "courses": ["ECE206R02"] },
+          "3": { "courses": ["INT309"] },
+          "4": null,
+          "5": { "courses": ["ECE317", "ECE305R01"], "splitLab": true },
+          "6": { "courses": ["ECE317", "ECE305R01"], "splitLab": true },
+          "7": { "courses": ["CSE313"] },
+          "8": null
+        },
+        "tue": {
+          "1": { "courses": ["CSE313"] },
+          "2": null,
+          "3": { "courses": ["ECE316R01"] },
+          "4": null,
+          "5": { "courses": ["ECE304R01"] },
+          "6": { "courses": ["INT309"] },
+          "7": null,
+          "8": null
+        },
+        "wed": {
+          "1": { "courses": ["INT309"] },
+          "2": null,
+          "3": { "courses": ["ECE316R01"] },
+          "4": null,
+          "5": { "courses": ["ECE206R02"] },
+          "6": { "courses": ["CSE313"] },
+          "7": null,
+          "8": null
+        },
+        "thu": {
+          "1": { "courses": ["ECE206R02"] },
+          "2": null,
+          "3": { "courses": ["ECE304R01"] },
+          "4": null,
+          "5": null,
+          "6": { "courses": ["ECE316R01"] },
+          "7": { "courses": ["INT309"] },
+          "8": { "courses": ["INT309"] }
+        },
+        "fri": {
+          "1": null,
+          "2": { "courses": ["ECE304R01"] },
+          "3": { "courses": ["CSE313"] },
+          "4": null,
+          "5": { "courses": ["ECE317", "ECE305R01"], "splitLab": true },
+          "6": { "courses": ["ECE317", "ECE305R01"], "splitLab": true },
+          "7": null,
+          "8": null
+        }
+      }
+    }
+  ]
+}

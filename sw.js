@@ -7,13 +7,14 @@
    - Guaranteed non-null Response fallbacks when offline
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v23';
+const CACHE_VERSION = 'timetable-pwa-v24';
 
 const PRECACHE_ASSETS = [
   './index.html',
   './manifest.json',
   './schedule.json',
   './calendar.json',
+  './friends.json',
   './styles/tokens.css',
   './styles/app.css',
   './js/theme-init.js',
@@ -41,7 +42,8 @@ PATHNAME_TO_ASSET.set(SCOPE_PATHNAME, './index.html');
 
 const SWR_DATA_PATHNAMES = new Map([
   [new URL('./schedule.json', self.registration.scope).pathname, './schedule.json'],
-  [new URL('./calendar.json', self.registration.scope).pathname, './calendar.json']
+  [new URL('./calendar.json', self.registration.scope).pathname, './calendar.json'],
+  [new URL('./friends.json', self.registration.scope).pathname, './friends.json']
 ]);
 
 function isValidCacheableResponse(response) {

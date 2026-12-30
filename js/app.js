@@ -95,14 +95,18 @@ const cloudSync = createCloudSync({
 const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
 const SAFE_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
-const VALID_TABS = new Set(['today', 'week', 'calendar', 'courses']);
+const VALID_TABS = new Set(['today', 'week', 'calendar', 'courses', 'friends']);
 
 const appState = {
   schedule: null,
   calendar: null,
-  activeTab: 'today',         // 'today' | 'week' | 'calendar' | 'courses'
+  friends: [],                // Friends' timetables loaded from friends.json
+  activeTab: 'today',         // 'today' | 'week' | 'calendar' | 'courses' | 'friends'
   selectedDay: null,          // 'mon'..'fri'
   selectedDate: null,         // 'YYYY-MM-DD' for attendance logging on Today tab
+  selectedFriendId: null,     // Active friend ID (e.g. 'sanjana')
+  friendDay: null,            // 'mon'..'fri' (auto-synced to today on first open)
+  friendViewMode: 'day',      // 'day' | 'week'
   calendarMonth: null,        // 'YYYY-MM'
   calendarFilter: 'all',      // 'all' | 'cia' | 'holiday' | 'event' | 'sat'
   sheet: null,                // null | settings | venue | detail | cal-day | policy | course-att | bunk-planner
@@ -491,7 +495,8 @@ function renderHeader(schedule, clock, atmo) {
     today: 'Today',
     week: 'Week',
     calendar: 'Calendar',
-    courses: 'Courses'
+    courses: 'Courses',
+    friends: "Friends' Timetable"
   };
 
   headerEl.classList.toggle('atmo-header--today', appState.activeTab === 'today');
@@ -515,6 +520,13 @@ function renderHeader(schedule, clock, atmo) {
   } else if (appState.activeTab === 'calendar' && appState.calendar) {
     const semLabel = appState.calendar.semesters.even?.label || 'Even Sem 2027';
     subtitleText = `${escapeHtml(semLabel)} · ${escapeHtml(appState.calendar.meta.programme)}`;
+  } else if (appState.activeTab === 'friends') {
+    const activeFriend = appState.friends.find((f) => f.id === appState.selectedFriendId) || appState.friends[0];
+    if (activeFriend) {
+      subtitleText = `${escapeHtml(activeFriend.name)} · Section ${escapeHtml(activeFriend.section)} · ${escapeHtml(
+        shortDay
+      )}, ${escapeHtml(clock.dateLabel)}`;
+    }
   }
 
   const resolvedTheme = getResolvedTheme();
@@ -1631,6 +1643,412 @@ function renderCoursesView(schedule, clock) {
 }
 
 /* ==========================================================================
+   Friends' Timetable View (Auto-Daily Schedule + Shared Free-Slot Finder)
+   ========================================================================== */
+
+const friendScheduleCache = new WeakMap();
+
+function getFriendScheduleObj(friend, baseSchedule) {
+  let cached = friendScheduleCache.get(friend);
+  if (cached && cached.base === baseSchedule) return cached.sched;
+  const sched = {
+    meta: { ...baseSchedule.meta, section: friend.section || '' },
+    courses: baseSchedule.courses,
+    slots: baseSchedule.slots,
+    breaks: baseSchedule.breaks,
+    days: baseSchedule.days,
+    weekly: friend.weekly
+  };
+  friendScheduleCache.set(friend, { base: baseSchedule, sched });
+  return sched;
+}
+
+function getEffectiveTodayDayKey(clock) {
+  const calDay = getCalendarDay(appState.calendar, clock.isoDate);
+  if (calDay && calDay.follows && WEEKDAYS.includes(calDay.follows)) {
+    return calDay.follows;
+  }
+  return clock.isWeekend ? 'mon' : clock.dayKey;
+}
+
+function computeSharedFreeRanges(mySchedule, friendSchedule, dayKey) {
+  const myDay = (mySchedule.weekly && mySchedule.weekly[dayKey]) || {};
+  const frDay = (friendSchedule.weekly && friendSchedule.weekly[dayKey]) || {};
+  const ranges = [];
+  for (const slot of mySchedule.slots) {
+    const k = String(slot.id);
+    const myBusy = Boolean(myDay[k] && Array.isArray(myDay[k].courses) && myDay[k].courses.length > 0);
+    const frBusy = Boolean(frDay[k] && Array.isArray(frDay[k].courses) && frDay[k].courses.length > 0);
+    if (!myBusy && !frBusy) {
+      const prev = ranges[ranges.length - 1];
+      if (prev && prev.end === slot.start) {
+        prev.end = slot.end;
+      } else {
+        ranges.push({ start: slot.start, end: slot.end });
+      }
+    }
+  }
+  return ranges;
+}
+
+function renderFriendStatusCard(friend, friendSchedule, mySchedule, clock, dayKey) {
+  const calDay = getCalendarDay(appState.calendar, clock.isoDate);
+  const status = computeLiveStatus(friendSchedule, clock, 'both', calDay);
+  const sharedFree = computeSharedFreeRanges(mySchedule, friendSchedule, dayKey);
+
+  let stateText = 'Schedule';
+  let stateCls = 'status-state';
+  let titleText = `${friend.name} · Section ${friend.section}`;
+  let metaText = '';
+  let codeBadge = `SEC ${friend.section}`;
+
+  if (status.mode === 'active') {
+    const block = status.currentBlock;
+    const primary = friendSchedule.courses[block.courses[0]];
+    stateText = `Now · Ends in ${formatDurationCompact(status.remainingMin)}`;
+    stateCls = 'status-state status-state--live mono';
+    titleText = block.isSplitLab ? 'Split Lab (FPGA / Microwave)' : primary.title;
+    codeBadge = block.courses.map((c) => `${c}-${friend.section}`).join(' / ');
+    metaText = formatTimeRange12H(block.start, block.end);
+  } else if (status.mode === 'upcoming') {
+    const block = status.nextBlock;
+    const primary = friendSchedule.courses[block.courses[0]];
+    stateText = `Free now · Next in ${formatDurationCompact(status.startsInMin)}`;
+    stateCls = 'status-state status-state--upcoming mono';
+    titleText = block.isSplitLab ? 'Split Lab (FPGA / Microwave)' : primary.title;
+    codeBadge = block.courses.map((c) => `${c}-${friend.section}`).join(' / ');
+    metaText = formatTimeRange12H(block.start, block.end);
+  } else if (status.mode === 'calendar-off' || status.mode === 'calendar-exam') {
+    stateText = status.mode === 'calendar-exam' ? 'Assessment Day' : 'No Classes';
+    titleText = status.calendarLabel || 'No regular classes today';
+    metaText = `${friend.name} · Section ${friend.section}`;
+  } else {
+    const isWeekend = status.mode === 'weekend';
+    stateText = isWeekend ? 'Weekend' : 'Done for today';
+    titleText = isWeekend ? 'No classes today' : `${friend.name} is free for the day`;
+    metaText = `Next classes on ${status.nextDayLabel}`;
+  }
+
+  const sharedFreeHtml =
+    sharedFree.length > 0
+      ? sharedFree
+          .slice(0, 4)
+          .map(
+            (r) =>
+              `<span class="friend-overlap-pill mono">${escapeHtml(formatTimeRange12H(r.start, r.end))}</span>`
+          )
+          .join('')
+      : '<span style="color:var(--text-tertiary)">No overlapping free slots</span>';
+
+  return `
+    <section class="status-card friend-status-card" aria-label="${escapeHtml(friend.name)} live status">
+      <div class="status-top">
+        <span class="${stateCls}">${escapeHtml(stateText)}</span>
+        <span class="status-code mono">${escapeHtml(codeBadge)}</span>
+      </div>
+      <h2 class="status-course-title">${escapeHtml(titleText)}</h2>
+      ${
+        metaText
+          ? `<div class="status-meta"><span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(
+              metaText
+            )}</span><span class="status-meta-item">${icon('user', 14)} ${escapeHtml(friend.name)} · Sec ${escapeHtml(
+              friend.section
+            )}</span></div>`
+          : ''
+      }
+      <div class="friend-overlap-row">
+        <span>Both free (${escapeHtml(getDayLabel(dayKey).slice(0, 3))}):</span>
+        ${sharedFreeHtml}
+      </div>
+    </section>
+  `;
+}
+
+function renderFriendWeekGrid(friend, friendSchedule, clock) {
+  const effectiveToday = getEffectiveTodayDayKey(clock);
+  const headerCells = friendSchedule.days
+    .map((d) => {
+      const isToday = d.key === effectiveToday && !clock.isWeekend;
+      return `<div class="week-col-head ${isToday ? 'week-col-head--today' : ''}">${escapeHtml(d.short)}</div>`;
+    })
+    .join('');
+
+  const rowsHtml = friendSchedule.slots
+    .map((slot) => {
+      const timeShort = formatTime12H(slot.start).replace(' AM', 'a').replace(' PM', 'p');
+      const cells = friendSchedule.days
+        .map((day) => {
+          const entry = friendSchedule.weekly[day.key] && friendSchedule.weekly[day.key][String(slot.id)];
+          if (!entry || !Array.isArray(entry.courses) || entry.courses.length === 0) {
+            return '<div class="week-cell week-cell--empty" aria-hidden="true"></div>';
+          }
+          const primaryCode = entry.courses[0];
+          const railVar = getCourseRailVar(primaryCode);
+          const shortLabel = entry.splitLab
+            ? 'Lab'
+            : friendSchedule.courses[primaryCode]?.shortTitle || primaryCode;
+          const isNow =
+            day.key === effectiveToday &&
+            !clock.isWeekend &&
+            clock.minutes >= parseTimeToMinutes(slot.start) &&
+            clock.minutes < parseTimeToMinutes(slot.end);
+
+          return `
+            <div class="week-cell">
+              <div class="week-cell-btn ${isNow ? 'week-cell-btn--now' : ''}" style="--rail-color:${railVar}">
+                <span class="week-cell-code mono">${escapeHtml(entry.splitLab ? 'LAB' : primaryCode)}</span>
+                <span class="week-cell-title">${escapeHtml(shortLabel)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="week-row">
+          <div class="week-time-col mono">${escapeHtml(timeShort)}</div>
+          ${cells}
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="week-grid-card">
+      <div class="week-grid-head">
+        <div class="week-time-col"></div>
+        ${headerCells}
+      </div>
+      <div class="week-grid-body">${rowsHtml}</div>
+    </div>
+    <p class="swipe-hint">${escapeHtml(friend.name)} · Section ${escapeHtml(friend.section)} · Mon–Fri Slots 1–8</p>
+  `;
+}
+
+function renderFriendsView(schedule, clock) {
+  if (!Array.isArray(appState.friends) || appState.friends.length === 0) {
+    viewEl.innerHTML = `
+      <div class="class-card">
+        <h2 class="class-title">No friends' timetables yet</h2>
+        <p class="status-done-desc">Add a friend's schedule to friends.json to view it automatically by day.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const friend = appState.friends.find((f) => f.id === appState.selectedFriendId) || appState.friends[0];
+  appState.selectedFriendId = friend.id;
+
+  const effectiveTodayKey = getEffectiveTodayDayKey(clock);
+  const activeDayKey =
+    appState.friendDay && WEEKDAYS.includes(appState.friendDay) ? appState.friendDay : effectiveTodayKey;
+  appState.friendDay = activeDayKey;
+
+  const friendSchedule = getFriendScheduleObj(friend, schedule);
+  const isViewingToday = activeDayKey === effectiveTodayKey && !clock.isWeekend;
+
+  // Friend selector chips + Day / Week toggle
+  const chipsHtml = appState.friends
+    .map((f) => {
+      const selected = f.id === friend.id;
+      const initial = (f.name || '?').trim().charAt(0).toUpperCase();
+      return `
+        <button
+          type="button"
+          class="friend-chip"
+          data-action="select-friend"
+          data-friend="${escapeHtml(f.id)}"
+          aria-pressed="${selected}"
+        >
+          <span class="friend-chip-avatar" aria-hidden="true">${escapeHtml(initial)}</span>
+          <span>${escapeHtml(f.name)}</span>
+          <span class="friend-chip-sec mono">Sec ${escapeHtml(f.section)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  const toolbarHtml = `
+    <div class="friends-toolbar">
+      <div class="friends-chip-row" role="group" aria-label="Select friend">
+        ${chipsHtml}
+      </div>
+      <div class="friend-view-toggle" role="group" aria-label="Friend view mode">
+        <button type="button" class="friend-view-btn" data-action="set-friend-view" data-mode="day" aria-pressed="${
+          appState.friendViewMode === 'day'
+        }">Day</button>
+        <button type="button" class="friend-view-btn" data-action="set-friend-view" data-mode="week" aria-pressed="${
+          appState.friendViewMode === 'week'
+        }">Week</button>
+      </div>
+    </div>
+  `;
+
+  const statusCardHtml = renderFriendStatusCard(friend, friendSchedule, schedule, clock, activeDayKey);
+
+  if (appState.friendViewMode === 'week') {
+    viewEl.innerHTML = `${toolbarHtml}${statusCardHtml}${renderFriendWeekGrid(friend, friendSchedule, clock)}`;
+    return;
+  }
+
+  // Mon–Fri day selector bar (auto-highlights today)
+  const daySelectorHtml = schedule.days
+    .map((d) => {
+      const selected = d.key === activeDayKey;
+      const isTodayDot = d.key === effectiveTodayKey && !clock.isWeekend;
+      return `
+        <button
+          type="button"
+          class="day-pill ${isTodayDot ? 'day-pill--today' : ''}"
+          role="tab"
+          aria-selected="${selected}"
+          data-action="select-friend-day"
+          data-day="${d.key}"
+        >
+          <span>${escapeHtml(d.short)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  const { items, classes } = buildDayTimeline(friendSchedule, activeDayKey, 'both');
+  const myDaySlots = (schedule.weekly && schedule.weekly[activeDayKey]) || {};
+  const totalHours = classes.reduce((sum, c) => sum + c.slotIds.length, 0);
+  const summaryStr = `${classes.length} ${classes.length === 1 ? 'session' : 'sessions'} · ${totalHours} hr`;
+
+  const timelineHtml = items
+    .map((item) => {
+      if (item.kind === 'break') {
+        return `
+          <div class="timeline-divider" role="separator">
+            <span class="timeline-divider-label">${escapeHtml(item.label)}</span>
+            <span class="timeline-divider-time mono">${escapeHtml(
+              formatTimeRange12H(item.start, item.end)
+            )}</span>
+          </div>
+        `;
+      }
+
+      if (item.kind === 'free') {
+        const hrs = Math.max(1, Math.round((item.endMin - item.startMin) / 60));
+        return `
+          <div class="timeline-divider timeline-divider--free" role="separator">
+            <span class="timeline-divider-label">Free · ${hrs} hr</span>
+            <span class="timeline-divider-time mono">${escapeHtml(
+              formatTimeRange12H(item.start, item.end)
+            )}</span>
+          </div>
+        `;
+      }
+
+      const primaryCode = item.courses[0];
+      const primaryCourse = friendSchedule.courses[primaryCode];
+      const railVar = getCourseRailVar(primaryCode);
+      const isCompleted = isViewingToday && clock.minutes >= item.endMin;
+      const isActive = isViewingToday && clock.minutes >= item.startMin && clock.minutes < item.endMin;
+
+      const myBusyOverlap = item.slotIds.some(
+        (sid) => myDaySlots[String(sid)] && Array.isArray(myDaySlots[String(sid)].courses)
+      );
+      const matchBadgeHtml = myBusyOverlap
+        ? '<span class="friend-match-badge">You also have class</span>'
+        : '<span class="friend-match-badge friend-match-badge--free">You\'re free</span>';
+
+      const cardClasses = [
+        'class-card',
+        isActive ? 'class-card--active' : '',
+        isCompleted ? 'class-card--completed' : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const timeRange = formatTimeRange12H(item.start, item.end);
+      const durLabel = formatDurationLabel(item.startMin, item.endMin);
+
+      if (item.isSplitLab) {
+        const splitSubHtml = item.courses
+          .map((code) => {
+            const c = friendSchedule.courses[code];
+            return `
+              <div class="split-lab-item">
+                <div class="split-lab-head">
+                  <span class="split-lab-title">${escapeHtml(c.title)}</span>
+                  <span class="class-code mono">${escapeHtml(`${code}-${friend.section}`)}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <article class="${cardClasses}" style="--rail-color:${railVar}">
+            <div class="class-top">
+              <span class="class-time mono">${
+                isCompleted ? `${icon('check', 13)} ` : ''
+              }${escapeHtml(timeRange)} · ${escapeHtml(durLabel)}</span>
+              ${isActive ? '<span class="live-badge">NOW</span>' : '<span class="class-code mono">SPLIT LAB</span>'}
+            </div>
+            <h3 class="class-title">Laboratory Session</h3>
+            <div class="split-lab-group">${splitSubHtml}</div>
+            <div class="class-footer" style="margin-top:8px">
+              <span class="class-faculty">${icon('user', 14)} ${escapeHtml(friend.name)} · Sec ${escapeHtml(
+                friend.section
+              )}</span>
+              ${matchBadgeHtml}
+            </div>
+          </article>
+        `;
+      }
+
+      return `
+        <article class="${cardClasses}" style="--rail-color:${railVar}">
+          <div class="class-top">
+            <span class="class-time mono">${
+              isCompleted ? `${icon('check', 13)} ` : ''
+            }${escapeHtml(timeRange)} · ${escapeHtml(durLabel)}</span>
+            ${
+              isActive
+                ? '<span class="live-badge">NOW</span>'
+                : `<span class="class-code mono" style="color:${railVar}">${escapeHtml(
+                    `${primaryCode}-${friend.section}`
+                  )}</span>`
+            }
+          </div>
+          <h3 class="class-title">${escapeHtml(primaryCourse ? primaryCourse.title : primaryCode)}</h3>
+          <div class="class-footer">
+            <span class="class-faculty">${icon('pin', 14)} ${escapeHtml(friend.building || 'Vidyut Vihar')} · Sec ${escapeHtml(
+              friend.section
+            )}</span>
+            ${matchBadgeHtml}
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  const autoNote =
+    isViewingToday
+      ? `Showing ${getDayLabel(activeDayKey)} automatically`
+      : `Viewing ${getDayLabel(activeDayKey)} · Today is ${getDayLabel(effectiveTodayKey)}`;
+
+  viewEl.innerHTML = `
+    ${toolbarHtml}
+    ${statusCardHtml}
+    <div class="day-selector" role="tablist" aria-label="Select friend's weekday">
+      ${daySelectorHtml}
+    </div>
+    <div class="timeline-head">
+      <h2 class="timeline-day-title">${escapeHtml(friend.name)} · ${escapeHtml(getDayLabel(activeDayKey))}</h2>
+      <span class="timeline-count mono">${escapeHtml(summaryStr)}</span>
+    </div>
+    <div class="timeline-list">
+      ${timelineHtml}
+    </div>
+    <p class="swipe-hint">${escapeHtml(autoNote)}</p>
+  `;
+}
+
+/* ==========================================================================
    Bottom Navigation Bar (Only Re-renders When Active Tab Changes)
    ========================================================================== */
 
@@ -1642,7 +2060,8 @@ function renderTabBar(force = false) {
     { id: 'today', label: 'Today', iconName: 'today' },
     { id: 'week', label: 'Week', iconName: 'week' },
     { id: 'calendar', label: 'Calendar', iconName: 'calendar' },
-    { id: 'courses', label: 'Courses', iconName: 'courses' }
+    { id: 'courses', label: 'Courses', iconName: 'courses' },
+    { id: 'friends', label: 'Friends', iconName: 'friends' }
   ];
 
   tabBarEl.innerHTML = tabs
@@ -2687,6 +3106,8 @@ function renderApp() {
     renderWeekView(appState.schedule, clock);
   } else if (appState.activeTab === 'calendar') {
     renderCalendarView(appState.calendar, clock);
+  } else if (appState.activeTab === 'friends') {
+    renderFriendsView(appState.schedule, clock);
   } else {
     renderCoursesView(appState.schedule, clock);
   }
@@ -2751,9 +3172,39 @@ document.addEventListener('click', (event) => {
     if (nextTab && VALID_TABS.has(nextTab) && nextTab !== appState.activeTab) {
       withViewTransition(() => {
         appState.activeTab = nextTab;
+        if (nextTab === 'friends') {
+          appState.friendDay = null; // Auto-sync to today's day whenever opening Friends' Timetable
+        }
         renderApp();
         window.scrollTo({ top: 0, behavior: 'instant' });
       });
+    }
+    return;
+  }
+
+  if (action === 'select-friend') {
+    const friendId = target.dataset.friend;
+    if (friendId && appState.friends.some((f) => f.id === friendId) && friendId !== appState.selectedFriendId) {
+      appState.selectedFriendId = friendId;
+      renderApp();
+    }
+    return;
+  }
+
+  if (action === 'select-friend-day') {
+    const day = target.dataset.day;
+    if (WEEKDAYS.includes(day)) {
+      appState.friendDay = day;
+      renderApp();
+    }
+    return;
+  }
+
+  if (action === 'set-friend-view') {
+    const mode = target.dataset.mode;
+    if ((mode === 'day' || mode === 'week') && mode !== appState.friendViewMode) {
+      appState.friendViewMode = mode;
+      renderApp();
     }
     return;
   }
@@ -3575,9 +4026,10 @@ function checkDailyReminder() {
 
 async function init() {
   try {
-    const [scheduleRes, calendarRes] = await Promise.all([
+    const [scheduleRes, calendarRes, friendsRes] = await Promise.all([
       fetch('./schedule.json', { credentials: 'same-origin' }),
-      fetch('./calendar.json', { credentials: 'same-origin' }).catch(() => null)
+      fetch('./calendar.json', { credentials: 'same-origin' }).catch(() => null),
+      fetch('./friends.json', { credentials: 'same-origin' }).catch(() => null)
     ]);
 
     if (!scheduleRes.ok) throw new Error('Failed to load schedule.json');
@@ -3591,6 +4043,29 @@ async function init() {
         appState.calendar = validateCalendar(rawCal);
       } catch {
         appState.calendar = null;
+      }
+    }
+
+    if (friendsRes && friendsRes.ok) {
+      try {
+        const rawFriends = await friendsRes.json();
+        if (rawFriends && Array.isArray(rawFriends.friends)) {
+          appState.friends = rawFriends.friends.filter(
+            (f) =>
+              f &&
+              typeof f === 'object' &&
+              typeof f.id === 'string' &&
+              /^[a-z0-9_-]{1,32}$/i.test(f.id) &&
+              typeof f.name === 'string' &&
+              f.weekly &&
+              typeof f.weekly === 'object'
+          );
+          if (appState.friends.length > 0) {
+            appState.selectedFriendId = appState.friends[0].id;
+          }
+        }
+      } catch {
+        appState.friends = [];
       }
     }
 

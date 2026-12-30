@@ -53,6 +53,12 @@ export function icon(name, size = 20, className = '') {
       <circle cx="12" cy="8.5" r="3.25"/>
       <path d="M5.5 19.25a6.5 6.5 0 0 1 13 0"/>
     `,
+    friends: `
+      <circle cx="9.25" cy="8.5" r="3"/>
+      <path d="M3.75 19.25a5.5 5.5 0 0 1 11 0"/>
+      <circle cx="16.25" cy="9.25" r="2.25"/>
+      <path d="M16 14.2a4.5 4.5 0 0 1 4.25 4.8"/>
+    `,
     check: `
       <polyline points="5.5 12.5 10 17 18.5 7.5"/>
     `,
