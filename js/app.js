@@ -12,7 +12,6 @@ import {
   DEFAULT_PUSH_WORKER_URL,
   getExistingSubscription,
   getPushCapabilities,
-  normalizeWorkerUrl,
   sendTestPush,
   subscribeDevicePush,
   syncPushPreferences,
@@ -22,7 +21,6 @@ import {
   SASTRA_GRADES,
   SASTRA_POLICY,
   SEMESTER_START_ISO,
-  buildDayAttendanceMap,
   buildShareSummaryText,
   calculateEseTargets,
   computeCourseAttendance,
@@ -41,15 +39,12 @@ import {
 import {
   WEEKDAYS,
   buildDayTimeline,
-  buildMonthGrid,
-  buildSemesterHighlights,
   computeAtmosphere,
   computeLiveStatus,
   computeWeeklyHours,
   formatBlockLength,
   formatDurationCompact,
   formatIsoDateFull,
-  formatIsoDateRange,
   formatIsoDateShort,
   formatMinutesTo12H,
   formatTime12H,
@@ -58,11 +53,7 @@ import {
   getCalendarDay,
   getClockNow,
   getDayLabel,
-  getDefaultMonthForSemester,
-  getMonthLabel,
-  getMonthShortLabel,
   getNextCalendarMilestone,
-  getSemesterStats,
   parseTimeToMinutes,
   resolveSlotCourses,
   validateCalendar,
@@ -241,6 +232,10 @@ const appState = {
 
 let marksViewMod = null;
 let marksViewPromise = null;
+let calendarViewMod = null;
+let calendarViewPromise = null;
+let friendsViewMod = null;
+let friendsViewPromise = null;
 let storageWarned = false;
 
 function loadMarksViewModule() {
@@ -254,10 +249,32 @@ function loadMarksViewModule() {
   return marksViewPromise;
 }
 
+function loadCalendarViewModule() {
+  if (calendarViewMod) return Promise.resolve(calendarViewMod);
+  if (!calendarViewPromise) {
+    calendarViewPromise = import('./calendar-view.js').then((mod) => {
+      calendarViewMod = mod;
+      return mod;
+    });
+  }
+  return calendarViewPromise;
+}
+
+function loadFriendsViewModule() {
+  if (friendsViewMod) return Promise.resolve(friendsViewMod);
+  if (!friendsViewPromise) {
+    friendsViewPromise = import('./friends-view.js').then((mod) => {
+      friendsViewMod = mod;
+      return mod;
+    });
+  }
+  return friendsViewPromise;
+}
+
 function syncWorkerPrefsIfSubscribed() {
   const latest = store.getState();
-  const workerUrl = latest.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
-  if (!appState.pushSubscribed || !latest.pushPrefs?.enabled || !workerUrl || !cloudSync.getStatus().user) {
+  const workerUrl = DEFAULT_PUSH_WORKER_URL;
+  if (!appState.pushSubscribed || !latest.pushPrefs?.enabled || !cloudSync.getStatus().user) {
     return;
   }
   cloudSync
@@ -635,7 +652,7 @@ function renderLiveStatusCard(schedule, clock, atmo) {
       <div class="day-track-wrap">
         <div class="day-track-meta">
           <span class="mono">${escapeHtml(formatTime12H(schedule.meta.academicDay.start))}</span>
-          <span>${escapeHtml(atmo.periodLabel)} · ${Math.round(status.dayProgressPct)}% of day</span>
+          <span id="day-track-period">${escapeHtml(atmo.periodLabel)} · ${Math.round(status.dayProgressPct)}% of day</span>
           <span class="mono">${escapeHtml(formatTime12H(schedule.meta.academicDay.end))}</span>
         </div>
         <div class="day-track" aria-hidden="true">
@@ -663,12 +680,12 @@ function renderHeader(schedule, clock, atmo) {
         clock.timeLabel
       )}, tap to adjust">
         ${icon('clock', 13)}
-        <span>Preview ${escapeHtml(clock.timeLabel)}</span>
+        <span id="header-preview-label">Preview ${escapeHtml(clock.timeLabel)}</span>
       </button>`
     : '';
 
   const shortDay = clock.dayLabel.slice(0, 3);
-  let subtitleText = `${escapeHtml(shortDay)}, ${escapeHtml(clock.dateLabel)} · <span class="mono">${escapeHtml(
+  let subtitleText = `${escapeHtml(shortDay)}, ${escapeHtml(clock.dateLabel)} · <span id="header-subtitle-time" class="mono">${escapeHtml(
     clock.timeLabel
   )} IST</span>`;
   if (appState.activeTab === 'courses' || appState.activeTab === 'marks') {
@@ -1348,261 +1365,30 @@ function renderWeekView(schedule, clock) {
 }
 
 /* ==========================================================================
-   Academic Calendar Tab View (B.Tech II–IV Year · 2026–2027)
+   Academic Calendar Tab View (Lazy-Loaded via ./calendar-view.js)
    ========================================================================== */
 
-function getCalendarCategoryMeta(category) {
-  switch (category) {
-    case 'cia':
-      return { rail: 'var(--cal-cia)', label: 'CIA' };
-    case 'holiday':
-      return { rail: 'var(--cal-holiday)', label: 'Holiday' };
-    case 'fest':
-      return { rail: 'var(--cal-fest)', label: 'Fest' };
-    case 'exam':
-      return { rail: 'var(--cal-exam)', label: 'Exam' };
-    case 'sat':
-      return { rail: 'var(--cal-event)', label: 'Sat Class' };
-    default:
-      return { rail: 'var(--cal-event)', label: 'Deadline' };
-  }
-}
-
 function renderCalendarView(calendar, clock) {
-  if (!calendar) {
-    viewEl.innerHTML = `
-      <div class="class-card">
-        <h2 class="class-title">Academic calendar unavailable</h2>
-        <p class="status-done-desc">Reload the app while online to cache the 2026–27 academic calendar.</p>
-      </div>
-    `;
+  if (!calendarViewMod) {
+    viewEl.innerHTML = '<div class="class-card"><p class="sheet-helper" style="margin:0">Loading Calendar…</p></div>';
+    loadCalendarViewModule().then(() => {
+      if (appState.activeTab === 'calendar' && appState.schedule) {
+        const latestClock = getClockNow(appState.schedule.meta.timezone, store.getState().previewMinutes);
+        renderCalendarView(appState.calendar, latestClock);
+      }
+    });
     return;
   }
-
-  const semKey = 'even';
-  const sem = calendar.semesters.even;
-
-  if (!appState.calendarMonth || !sem.months.includes(appState.calendarMonth)) {
-    appState.calendarMonth = getDefaultMonthForSemester(calendar, semKey, clock.isoDate);
-  }
-  const activeMonth = appState.calendarMonth;
-  const stats = getSemesterStats(calendar, semKey);
-  const monthCells = buildMonthGrid(calendar, activeMonth);
-
-  const monthPillsHtml = sem.months
-    .map((ym) => {
-      const active = ym === activeMonth;
-      return `
-        <button
-          type="button"
-          class="cal-month-pill"
-          data-action="select-cal-month"
-          data-month="${escapeHtml(ym)}"
-          aria-pressed="${active}"
-        >
-          ${escapeHtml(getMonthShortLabel(ym))}
-        </button>
-      `;
-    })
-    .join('');
-
-  const dowHeaders = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-    .map((d) => `<div class="cal-dow-cell">${d}</div>`)
-    .join('');
-
-  const attState = attendanceStore.getState();
-  const dayAttMap = buildDayAttendanceMap(attState);
-
-  const dayCellsHtml = monthCells
-    .map((cell) => {
-      if (cell.kind === 'pad') {
-        return '<div class="cal-day-pad" aria-hidden="true"></div>';
-      }
-      const e = cell.entry;
-      const isToday = cell.iso === clock.isoDate;
-      const attDotStatus = e && typeof e.wd === 'number' ? dayAttMap.get(cell.iso) || null : null;
-      let cls = 'cal-day-btn';
-      let tag = '';
-      let hasDot = false;
-
-      if (e) {
-        if (e.type === 'cia') {
-          cls += ' cal-day-btn--cia';
-          tag = e.label;
-        } else if (e.type === 'holiday') {
-          cls += ' cal-day-btn--holiday';
-          tag = 'Hol';
-        } else if (e.type === 'fest') {
-          cls += ' cal-day-btn--fest';
-          tag = e.label.slice(0, 5);
-        } else if (e.type === 'exam') {
-          cls += ' cal-day-btn--exam';
-          tag = 'Exam';
-        } else if (e.type === 'event') {
-          cls += ' cal-day-btn--sat';
-          tag = 'Due';
-        } else if (e.follows) {
-          cls += ' cal-day-btn--sat';
-          tag = `${e.wd}·${e.follows.slice(0, 1).toUpperCase()}${e.follows.slice(1, 3)}`;
-          if (e.event) hasDot = true;
-        } else if (typeof e.wd === 'number') {
-          cls += ' cal-day-btn--wd';
-          tag = `D${e.wd}`;
-          if (e.event) hasDot = true;
-        }
-      } else if (cell.isWeekend) {
-        cls += ' cal-day-btn--muted';
-      }
-
-      if (isToday) cls += ' cal-day-btn--today';
-
-      const dotHtml = attDotStatus
-        ? `<span class="cal-day-dot cal-day-dot--${attDotStatus}" aria-hidden="true"></span>`
-        : hasDot
-          ? '<span class="cal-day-dot" aria-hidden="true"></span>'
-          : '';
-
-      return `
-        <button
-          type="button"
-          class="${cls}"
-          data-action="open-cal-day"
-          data-iso="${escapeHtml(cell.iso)}"
-          aria-label="${escapeHtml(formatIsoDateFull(cell.iso))}${tag ? `, ${escapeHtml(tag)}` : ''}${
-        attDotStatus ? `, attendance ${attDotStatus}` : ''
-      }"
-        >
-          ${dotHtml}
-          <span class="cal-day-num mono">${cell.dayNum}</span>
-          ${tag ? `<span class="cal-day-tag mono">${escapeHtml(tag)}</span>` : ''}
-        </button>
-      `;
-    })
-    .join('');
-
-  const allHighlights = buildSemesterHighlights(calendar, semKey);
-  const filter = appState.calendarFilter || 'all';
-  const filteredHighlights = allHighlights.filter((item) => {
-    if (filter === 'all') return true;
-    if (filter === 'cia') return item.category === 'cia' || item.category === 'exam';
-    if (filter === 'holiday') return item.category === 'holiday';
-    if (filter === 'event') return item.category === 'fest' || item.category === 'event';
-    if (filter === 'sat') return item.category === 'sat';
-    return true;
+  const rendered = calendarViewMod.renderCalendarViewHtml({
+    calendar,
+    clock,
+    calendarMonth: appState.calendarMonth,
+    calendarFilter: appState.calendarFilter,
+    attState: attendanceStore.getState(),
+    escapeHtml
   });
-
-  const filters = [
-    { id: 'all', label: `All (${allHighlights.length})` },
-    { id: 'cia', label: 'CIA & Exams' },
-    { id: 'holiday', label: 'Holidays' },
-    { id: 'event', label: 'Fests & Events' },
-    { id: 'sat', label: `Sat Classes (${stats.satClasses})` }
-  ];
-
-  const filterChipsHtml = filters
-    .map(
-      (f) => `
-      <button
-        type="button"
-        class="cal-filter-chip"
-        data-action="select-cal-filter"
-        data-filter="${f.id}"
-        aria-pressed="${filter === f.id}"
-      >
-        ${escapeHtml(f.label)}
-      </button>
-    `
-    )
-    .join('');
-
-  const eventsHtml = filteredHighlights
-    .map((item) => {
-      const meta = getCalendarCategoryMeta(item.category);
-      const rangeStr = formatIsoDateRange(item.startIso, item.endIso);
-      const badgeStr = item.dayCount > 1 ? `${item.dayCount} days` : meta.label;
-      return `
-        <button
-          type="button"
-          class="cal-event-card"
-          style="--event-rail:${meta.rail}"
-          data-action="open-cal-day"
-          data-iso="${escapeHtml(item.startIso)}"
-        >
-          <div class="cal-event-main">
-            <span class="cal-event-title">${escapeHtml(item.title)}</span>
-            <span class="cal-event-sub">${escapeHtml(item.subtitle)}</span>
-          </div>
-          <div class="cal-event-date">
-            <span class="cal-event-range mono">${escapeHtml(rangeStr)}</span>
-            <span class="cal-event-badge">${escapeHtml(badgeStr)}</span>
-          </div>
-        </button>
-      `;
-    })
-    .join('');
-
-  const holidaysSub = `${stats.holidayCount} holidays · ${stats.festCount} fests`;
-
-  viewEl.innerHTML = `
-    <div class="cal-kpi-grid" aria-label="Semester summary">
-      <div class="cal-kpi-card">
-        <span class="cal-kpi-value mono">${stats.totalWorkingDays}</span>
-        <span class="cal-kpi-label">Working Days</span>
-        <span class="cal-kpi-sub">${stats.classDays} class + ${stats.ciaDays} CIA</span>
-      </div>
-      <div class="cal-kpi-card">
-        <span class="cal-kpi-value mono">${stats.ciaCount}</span>
-        <span class="cal-kpi-label">CIA Cycles</span>
-        <span class="cal-kpi-sub">${stats.satClasses} Sat classes</span>
-      </div>
-      <div class="cal-kpi-card">
-        <span class="cal-kpi-value mono">${stats.holidayCount + stats.festCount}</span>
-        <span class="cal-kpi-label">Off &amp; Fests</span>
-        <span class="cal-kpi-sub">${escapeHtml(holidaysSub)}</span>
-      </div>
-    </div>
-
-    <div class="cal-month-pills" role="group" aria-label="Select month">
-      ${monthPillsHtml}
-    </div>
-
-    <section class="cal-grid-card" aria-label="${escapeHtml(getMonthLabel(activeMonth))}">
-      <div class="cal-grid-header">
-        <h2 class="cal-grid-title">${escapeHtml(getMonthLabel(activeMonth))}</h2>
-        <span class="cal-grid-legend">Tap any date</span>
-      </div>
-      <div class="cal-dow-row">${dowHeaders}</div>
-      <div class="cal-days-grid">${dayCellsHtml}</div>
-      <div class="cal-legend-row" aria-label="Calendar legend">
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--border-strong)"></span>Day #</span>
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-cia)"></span>CIA</span>
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-holiday)"></span>Holiday</span>
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-fest)"></span>Fest</span>
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-event)"></span>Sat / Event</span>
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--status-live);border-radius:50%"></span>Attended</span>
-        <span class="cal-legend-item"><span class="cal-legend-swatch" style="background:var(--cal-cia);border-radius:50%"></span>Missed</span>
-      </div>
-    </section>
-
-    <div class="timeline-head">
-      <h2 class="timeline-day-title">Key Dates</h2>
-      <div class="cal-head-actions">
-        <span class="timeline-count mono">${filteredHighlights.length} items</span>
-        <button type="button" class="att-mini-btn" data-action="export-ics" aria-label="Export Even Sem 2027 calendar as ICS">
-          ${icon('download', 12)}
-          <span>.ics</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="cal-filter-row" role="group" aria-label="Filter calendar events">
-      ${filterChipsHtml}
-    </div>
-
-    <div class="cal-events-list">
-      ${eventsHtml || '<p class="status-done-desc">No items in this category for this semester.</p>'}
-    </div>
-  `;
+  appState.calendarMonth = rendered.activeMonth;
+  viewEl.innerHTML = rendered.html;
 }
 
 /* ==========================================================================
@@ -1826,492 +1612,34 @@ function renderCoursesView(schedule, clock) {
 }
 
 /* ==========================================================================
-   Friends' Timetable View (Auto-Daily Schedule + Shared Free-Slot Finder)
+   Friends' Timetable View (Lazy-Loaded via ./friends-view.js)
    ========================================================================== */
 
-const friendScheduleCache = new WeakMap();
-
-function getFriendScheduleObj(friend, baseSchedule) {
-  let cached = friendScheduleCache.get(friend);
-  if (cached && cached.base === baseSchedule) return cached.sched;
-  const sched = {
-    meta: { ...baseSchedule.meta, section: friend.section || '' },
-    courses: baseSchedule.courses,
-    slots: baseSchedule.slots,
-    breaks: baseSchedule.breaks,
-    days: baseSchedule.days,
-    weekly: friend.weekly
-  };
-  friendScheduleCache.set(friend, { base: baseSchedule, sched });
-  return sched;
-}
-
-function getEffectiveTodayDayKey(clock) {
-  const calDay = getCalendarDay(appState.calendar, clock.isoDate);
-  if (calDay && calDay.follows && WEEKDAYS.includes(calDay.follows)) {
-    return calDay.follows;
-  }
-  return clock.isWeekend ? 'mon' : clock.dayKey;
-}
-
-function computeSharedFreeRanges(mySchedule, friendSchedule, dayKey) {
-  const myDay = (mySchedule.weekly && mySchedule.weekly[dayKey]) || {};
-  const frDay = (friendSchedule.weekly && friendSchedule.weekly[dayKey]) || {};
-  const ranges = [];
-  for (const slot of mySchedule.slots) {
-    const k = String(slot.id);
-    const myBusy = Boolean(myDay[k] && Array.isArray(myDay[k].courses) && myDay[k].courses.length > 0);
-    const frBusy = Boolean(frDay[k] && Array.isArray(frDay[k].courses) && frDay[k].courses.length > 0);
-    if (!myBusy && !frBusy) {
-      const prev = ranges[ranges.length - 1];
-      if (prev && prev.end === slot.start) {
-        prev.end = slot.end;
-      } else {
-        ranges.push({ start: slot.start, end: slot.end });
-      }
-    }
-  }
-  return ranges;
-}
-
-function renderFriendStatusCard(friend, friendSchedule, mySchedule, clock, dayKey) {
-  const calDay = getCalendarDay(appState.calendar, clock.isoDate);
-  const status = computeLiveStatus(friendSchedule, clock, 'both', calDay);
-  const sharedFree = computeSharedFreeRanges(mySchedule, friendSchedule, dayKey);
-
-  let stateText = 'Schedule';
-  let stateCls = 'status-state';
-  let titleText = `${friend.name} · Section ${friend.section}`;
-  let metaText = '';
-  let codeBadge = `SEC ${friend.section}`;
-
-  if (status.mode === 'active') {
-    const block = status.currentBlock;
-    const primary = friendSchedule.courses[block.courses[0]];
-    stateText = `Now · Ends in ${formatDurationCompact(status.remainingMin)}`;
-    stateCls = 'status-state status-state--live mono';
-    titleText = block.isSplitLab ? 'Split Lab (FPGA / Microwave)' : primary.title;
-    codeBadge = block.courses.map((c) => `${c}-${friend.section}`).join(' / ');
-    metaText = formatTimeRange12H(block.start, block.end);
-  } else if (status.mode === 'upcoming') {
-    const block = status.nextBlock;
-    const primary = friendSchedule.courses[block.courses[0]];
-    stateText = `Free now · Next in ${formatDurationCompact(status.startsInMin)}`;
-    stateCls = 'status-state status-state--upcoming mono';
-    titleText = block.isSplitLab ? 'Split Lab (FPGA / Microwave)' : primary.title;
-    codeBadge = block.courses.map((c) => `${c}-${friend.section}`).join(' / ');
-    metaText = formatTimeRange12H(block.start, block.end);
-  } else if (status.mode === 'calendar-off' || status.mode === 'calendar-exam') {
-    stateText = status.mode === 'calendar-exam' ? 'Assessment Day' : 'No Classes';
-    titleText = status.calendarLabel || 'No regular classes today';
-    metaText = `${friend.name} · Section ${friend.section}`;
-  } else {
-    const isWeekend = status.mode === 'weekend';
-    stateText = isWeekend ? 'Weekend' : 'Done for today';
-    titleText = isWeekend ? 'No classes today' : `${friend.name} is free for the day`;
-    metaText = `Next classes on ${status.nextDayLabel}`;
-  }
-
-  const sharedFreeHtml =
-    sharedFree.length > 0
-      ? sharedFree
-          .slice(0, 4)
-          .map(
-            (r) =>
-              `<span class="friend-overlap-pill mono">${escapeHtml(formatTimeRange12H(r.start, r.end))}</span>`
-          )
-          .join('')
-      : '<span style="color:var(--text-tertiary)">No overlapping free slots</span>';
-
-  return `
-    <section class="status-card friend-status-card" aria-label="${escapeHtml(friend.name)} live status">
-      <div class="status-top">
-        <span class="${stateCls}">${escapeHtml(stateText)}</span>
-        <span class="status-code mono">${escapeHtml(codeBadge)}</span>
-      </div>
-      <h2 class="status-course-title">${escapeHtml(titleText)}</h2>
-      ${
-        metaText
-          ? `<div class="status-meta"><span class="status-meta-item mono">${icon('clock', 14)} ${escapeHtml(
-              metaText
-            )}</span><span class="status-meta-item">${icon('user', 14)} ${escapeHtml(friend.name)} · Sec ${escapeHtml(
-              friend.section
-            )}</span></div>`
-          : ''
-      }
-      <div class="friend-overlap-row">
-        <span>Both free (${escapeHtml(getDayLabel(dayKey).slice(0, 3))}):</span>
-        ${sharedFreeHtml}
-      </div>
-    </section>
-  `;
-}
-
-function renderFriendWeekGrid(friend, friendSchedule, clock) {
-  const breaksByAfterSlot = new Map(friendSchedule.breaks.map((b) => [b.afterSlot, b]));
-  const dayCellMaps = {};
-
-  for (const day of friendSchedule.days) {
-    const map = {};
-    const dayRaw = friendSchedule.weekly[day.key] || {};
-    let idx = 0;
-    while (idx < friendSchedule.slots.length) {
-      const slot = friendSchedule.slots[idx];
-      const raw = dayRaw[String(slot.id)];
-      const courses = raw && Array.isArray(raw.courses) ? raw.courses : [];
-      if (courses.length === 0) {
-        map[slot.id] = { kind: 'empty' };
-        idx++;
-        continue;
-      }
-
-      const sig = [...courses].sort().join('+');
-      let span = 1;
-      while (
-        idx + span < friendSchedule.slots.length &&
-        !breaksByAfterSlot.has(friendSchedule.slots[idx + span - 1].id)
-      ) {
-        const nextSlot = friendSchedule.slots[idx + span];
-        const nextRaw = dayRaw[String(nextSlot.id)];
-        const nextCourses = nextRaw && Array.isArray(nextRaw.courses) ? nextRaw.courses : [];
-        const nextSig = [...nextCourses].sort().join('+');
-        if (nextSig === sig) {
-          map[nextSlot.id] = { kind: 'spanned' };
-          span++;
-        } else {
-          break;
-        }
-      }
-
-      const endSlot = friendSchedule.slots[idx + span - 1];
-      map[slot.id] = {
-        kind: 'block',
-        span,
-        courses,
-        isSplitLab: Boolean(raw && raw.splitLab && courses.length > 1),
-        startMin: parseTimeToMinutes(slot.start),
-        endMin: parseTimeToMinutes(endSlot.end)
-      };
-      idx += span;
-    }
-    dayCellMaps[day.key] = map;
-  }
-
-  const effectiveToday = getEffectiveTodayDayKey(clock);
-  const liveTodayKey = !clock.isWeekend ? effectiveToday : null;
-
-  let gridHtml = `<div class="week-corner mono" style="grid-row:1;grid-column:1">Time</div>`;
-  friendSchedule.days.forEach((d, colIdx) => {
-    const isToday = Boolean(liveTodayKey && d.key === liveTodayKey);
-    gridHtml += `
-      <div
-        class="week-day-head ${isToday ? 'week-day-head--today' : ''} ${colIdx === 4 ? 'week-col-fri' : ''}"
-        style="grid-row:1;grid-column:${colIdx + 2}"
-      >
-        ${escapeHtml(d.short)}
-      </div>
-    `;
-  });
-
-  let currentRow = 2;
-  for (const slot of friendSchedule.slots) {
-    const row = currentRow;
-    const startParts = formatTimeParts12H(slot.start);
-    gridHtml += `
-      <div class="week-time-cell mono" style="grid-row:${row};grid-column:1">
-        <span>${escapeHtml(startParts.time)}</span>
-        <span class="week-time-ampm">${escapeHtml(startParts.period)}</span>
-      </div>
-    `;
-
-    friendSchedule.days.forEach((d, colIdx) => {
-      const col = colIdx + 2;
-      const cell = dayCellMaps[d.key][slot.id];
-      const isToday = Boolean(liveTodayKey && d.key === liveTodayKey);
-      const friCls = colIdx === 4 ? 'week-col-fri' : '';
-
-      if (cell.kind === 'spanned') return;
-
-      if (cell.kind === 'empty') {
-        gridHtml += `
-          <div
-            class="week-cell-empty ${isToday ? 'week-cell-empty--today' : ''} ${friCls}"
-            style="grid-row:${row};grid-column:${col}"
-          ></div>
-        `;
-        return;
-      }
-
-      const isNow = isToday && clock.minutes >= cell.startMin && clock.minutes < cell.endMin;
-      const primaryCode = cell.courses[0];
-      const primaryCourse = friendSchedule.courses[primaryCode];
-      const codeLabel = cell.isSplitLab ? 'LAB ×2' : primaryCode;
-      const subLabel = cell.isSplitLab ? 'FPGA/MW' : primaryCourse?.shortTitle || primaryCode;
-      const btnClasses = [
-        'week-cell-btn',
-        isToday ? 'week-cell-btn--today' : '',
-        isNow ? 'week-cell-btn--now' : '',
-        friCls
-      ]
-        .filter(Boolean)
-        .join(' ');
-
-      gridHtml += `
-        <div
-          class="${btnClasses}"
-          style="grid-row:${row} / span ${cell.span};grid-column:${col};--rail-color:${getCourseRailVar(primaryCode)}"
-        >
-          <span class="week-cell-code mono">${escapeHtml(codeLabel)}</span>
-          <span class="week-cell-sub">${escapeHtml(subLabel)}</span>
-        </div>
-      `;
-    });
-
-    currentRow++;
-
-    const brk = breaksByAfterSlot.get(slot.id);
-    if (brk) {
-      gridHtml += `
-        <div class="week-break-row" style="grid-row:${currentRow};grid-column:1 / -1">
-          <span>${escapeHtml(brk.label)}</span>
-          <span class="mono">${escapeHtml(formatTimeRange12H(brk.start, brk.end))}</span>
-        </div>
-      `;
-      currentRow++;
-    }
-  }
-
-  return `
-    <div class="week-grid-card">
-      <div class="week-grid" role="grid" aria-label="${escapeHtml(friend.name)} weekly timetable">
-        ${gridHtml}
-      </div>
-    </div>
-    <p class="swipe-hint">${escapeHtml(friend.name)} · Section ${escapeHtml(friend.section)} · Mon–Fri Slots 1–8</p>
-  `;
-}
-
 function renderFriendsView(schedule, clock) {
-  if (!Array.isArray(appState.friends) || appState.friends.length === 0) {
-    viewEl.innerHTML = `
-      <div class="class-card">
-        <h2 class="class-title">No friends' timetables yet</h2>
-        <p class="status-done-desc">Add a friend's schedule to friends.json to view it automatically by day.</p>
-      </div>
-    `;
+  if (!friendsViewMod) {
+    viewEl.innerHTML = '<div class="class-card"><p class="sheet-helper" style="margin:0">Loading Friends…</p></div>';
+    loadFriendsViewModule().then(() => {
+      if (appState.activeTab === 'friends' && appState.schedule) {
+        const latestClock = getClockNow(appState.schedule.meta.timezone, store.getState().previewMinutes);
+        renderFriendsView(appState.schedule, latestClock);
+      }
+    });
     return;
   }
-
-  const friend = appState.friends.find((f) => f.id === appState.selectedFriendId) || appState.friends[0];
-  appState.selectedFriendId = friend.id;
-
-  const effectiveTodayKey = getEffectiveTodayDayKey(clock);
-  const activeDayKey =
-    appState.friendDay && WEEKDAYS.includes(appState.friendDay) ? appState.friendDay : effectiveTodayKey;
-  appState.friendDay = activeDayKey;
-
-  const friendSchedule = getFriendScheduleObj(friend, schedule);
-  const isViewingToday = activeDayKey === effectiveTodayKey && !clock.isWeekend;
-
-  // Friend selector chips + Day / Week toggle
-  const chipsHtml = appState.friends
-    .map((f) => {
-      const selected = f.id === friend.id;
-      const initial = (f.name || '?').trim().charAt(0).toUpperCase();
-      return `
-        <button
-          type="button"
-          class="friend-chip"
-          data-action="select-friend"
-          data-friend="${escapeHtml(f.id)}"
-          aria-pressed="${selected}"
-        >
-          <span class="friend-chip-avatar" aria-hidden="true">${escapeHtml(initial)}</span>
-          <span>${escapeHtml(f.name)}</span>
-          <span class="friend-chip-sec mono">Sec ${escapeHtml(f.section)}</span>
-        </button>
-      `;
-    })
-    .join('');
-
-  const toolbarHtml = `
-    <div class="friends-toolbar">
-      <div class="friends-chip-row" role="group" aria-label="Select friend">
-        ${chipsHtml}
-      </div>
-      <div class="friend-view-toggle" role="group" aria-label="Friend view mode">
-        <button type="button" class="friend-view-btn" data-action="set-friend-view" data-mode="day" aria-pressed="${
-          appState.friendViewMode === 'day'
-        }">Day</button>
-        <button type="button" class="friend-view-btn" data-action="set-friend-view" data-mode="week" aria-pressed="${
-          appState.friendViewMode === 'week'
-        }">Week</button>
-      </div>
-    </div>
-  `;
-
-  const statusCardHtml = renderFriendStatusCard(friend, friendSchedule, schedule, clock, activeDayKey);
-
-  if (appState.friendViewMode === 'week') {
-    viewEl.innerHTML = `${toolbarHtml}${statusCardHtml}${renderFriendWeekGrid(friend, friendSchedule, clock)}`;
-    return;
-  }
-
-  // Mon–Fri day selector bar (auto-highlights today)
-  const daySelectorHtml = schedule.days
-    .map((d) => {
-      const selected = d.key === activeDayKey;
-      const isTodayDot = d.key === effectiveTodayKey && !clock.isWeekend;
-      return `
-        <button
-          type="button"
-          class="day-pill ${isTodayDot ? 'day-pill--today' : ''}"
-          role="tab"
-          aria-selected="${selected}"
-          data-action="select-friend-day"
-          data-day="${d.key}"
-        >
-          <span>${escapeHtml(d.short)}</span>
-        </button>
-      `;
-    })
-    .join('');
-
-  const { items, classes } = buildDayTimeline(friendSchedule, activeDayKey, 'both');
-  const myDaySlots = (schedule.weekly && schedule.weekly[activeDayKey]) || {};
-  const totalHours = classes.reduce((sum, c) => sum + c.slotIds.length, 0);
-  const summaryStr = `${classes.length} ${classes.length === 1 ? 'session' : 'sessions'} · ${totalHours} hr`;
-
-  const timelineHtml = items
-    .map((item) => {
-      if (item.kind === 'break') {
-        return `
-          <div class="timeline-divider" role="separator">
-            <span class="timeline-divider-label">${escapeHtml(item.label)}</span>
-            <span class="timeline-divider-time mono">${escapeHtml(
-              formatTimeRange12H(item.start, item.end)
-            )}</span>
-          </div>
-        `;
-      }
-
-      if (item.kind === 'free') {
-        const hrs = Math.max(1, Math.round((item.endMin - item.startMin) / 60));
-        return `
-          <div class="timeline-divider timeline-divider--free" role="separator">
-            <span class="timeline-divider-label">Free · ${hrs} hr</span>
-            <span class="timeline-divider-time mono">${escapeHtml(
-              formatTimeRange12H(item.start, item.end)
-            )}</span>
-          </div>
-        `;
-      }
-
-      const primaryCode = item.courses[0];
-      const primaryCourse = friendSchedule.courses[primaryCode];
-      const railVar = getCourseRailVar(primaryCode);
-      const isCompleted = isViewingToday && clock.minutes >= item.endMin;
-      const isActive = isViewingToday && clock.minutes >= item.startMin && clock.minutes < item.endMin;
-
-      const myBusyOverlap = item.slotIds.some(
-        (sid) => myDaySlots[String(sid)] && Array.isArray(myDaySlots[String(sid)].courses)
-      );
-      const matchBadgeHtml = myBusyOverlap
-        ? '<span class="friend-match-badge">You also have class</span>'
-        : '<span class="friend-match-badge friend-match-badge--free">You\'re free</span>';
-
-      const cardClasses = [
-        'class-card',
-        isActive ? 'class-card--active' : '',
-        isCompleted ? 'class-card--completed' : ''
-      ]
-        .filter(Boolean)
-        .join(' ');
-
-      const timeRange = formatTimeRange12H(item.start, item.end);
-      const durLabel = formatBlockLength(item.startMin, item.endMin);
-
-      if (item.isSplitLab) {
-        const splitSubHtml = item.courses
-          .map((code) => {
-            const c = friendSchedule.courses[code];
-            return `
-              <div class="split-lab-item">
-                <div class="split-lab-head">
-                  <span class="split-lab-title">${escapeHtml(c.title)}</span>
-                  <span class="class-code mono">${escapeHtml(`${code}-${friend.section}`)}</span>
-                </div>
-              </div>
-            `;
-          })
-          .join('');
-
-        return `
-          <article class="${cardClasses}" style="--rail-color:${railVar}">
-            <div class="class-top">
-              <span class="class-time mono">${
-                isCompleted ? `${icon('check', 13)} ` : ''
-              }${escapeHtml(timeRange)} · ${escapeHtml(durLabel)}</span>
-              ${isActive ? '<span class="live-badge">NOW</span>' : '<span class="class-code mono">SPLIT LAB</span>'}
-            </div>
-            <h3 class="class-title">Laboratory Session</h3>
-            <div class="split-lab-group">${splitSubHtml}</div>
-            <div class="class-footer" style="margin-top:8px">
-              <span class="class-faculty">${icon('user', 14)} ${escapeHtml(friend.name)} · Sec ${escapeHtml(
-                friend.section
-              )}</span>
-              ${matchBadgeHtml}
-            </div>
-          </article>
-        `;
-      }
-
-      return `
-        <article class="${cardClasses}" style="--rail-color:${railVar}">
-          <div class="class-top">
-            <span class="class-time mono">${
-              isCompleted ? `${icon('check', 13)} ` : ''
-            }${escapeHtml(timeRange)} · ${escapeHtml(durLabel)}</span>
-            ${
-              isActive
-                ? '<span class="live-badge">NOW</span>'
-                : `<span class="class-code mono" style="color:${railVar}">${escapeHtml(
-                    `${primaryCode}-${friend.section}`
-                  )}</span>`
-            }
-          </div>
-          <h3 class="class-title">${escapeHtml(primaryCourse ? primaryCourse.title : primaryCode)}</h3>
-          <div class="class-footer">
-            <span class="class-faculty">${icon('pin', 14)} ${escapeHtml(friend.building || 'Vidyut Vihar')} · Sec ${escapeHtml(
-              friend.section
-            )}</span>
-            ${matchBadgeHtml}
-          </div>
-        </article>
-      `;
-    })
-    .join('');
-
-  const autoNote =
-    isViewingToday
-      ? `Showing ${getDayLabel(activeDayKey)} automatically`
-      : `Viewing ${getDayLabel(activeDayKey)} · Today is ${getDayLabel(effectiveTodayKey)}`;
-
-  viewEl.innerHTML = `
-    ${toolbarHtml}
-    ${statusCardHtml}
-    <div class="day-selector" role="tablist" aria-label="Select friend's weekday">
-      ${daySelectorHtml}
-    </div>
-    <div class="timeline-head">
-      <h2 class="timeline-day-title">${escapeHtml(friend.name)} · ${escapeHtml(getDayLabel(activeDayKey))}</h2>
-      <span class="timeline-count mono">${escapeHtml(summaryStr)}</span>
-    </div>
-    <div class="timeline-list">
-      ${timelineHtml}
-    </div>
-    <p class="swipe-hint">${escapeHtml(autoNote)}</p>
-  `;
+  const rendered = friendsViewMod.renderFriendsViewHtml({
+    schedule,
+    calendar: appState.calendar,
+    friends: appState.friends,
+    selectedFriendId: appState.selectedFriendId,
+    friendDay: appState.friendDay,
+    friendViewMode: appState.friendViewMode,
+    clock,
+    escapeHtml,
+    getCourseRailVar
+  });
+  appState.selectedFriendId = rendered.selectedFriendId;
+  appState.friendDay = rendered.friendDay;
+  viewEl.innerHTML = rendered.html;
 }
 
 /* ==========================================================================
@@ -2621,7 +1949,6 @@ function renderSheet() {
             eodCheckIn: true,
             eodMode: 'after-last'
           };
-          const workerUrl = prefs.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
           const authUi = getAuthDisplay(cloudSync.getStatus());
           const isSignedIn = authUi.isSignedIn;
           const isActive = appState.pushSubscribed && pPrefs.enabled;
@@ -2641,19 +1968,6 @@ function renderSheet() {
               caps.needsHomeScreen
                 ? `<p class="sheet-helper" style="margin-top:0">Open Timetable from your <strong>iPhone Home Screen</strong> icon to enable Lock Screen push notifications.</p>`
                 : `
-                  <div class="push-worker-row">
-                    <input
-                      type="url"
-                      id="push-worker-url-input"
-                      class="venue-input"
-                      placeholder="https://timetable-push.your-name.workers.dev"
-                      value="${escapeHtml(workerUrl)}"
-                      autocomplete="off"
-                      spellcheck="false"
-                      aria-label="Cloudflare Worker URL"
-                    >
-                    <button type="button" class="btn-secondary" data-action="save-push-worker-url">Save</button>
-                  </div>
                   ${
                     !isSignedIn
                       ? `
@@ -3011,13 +2325,21 @@ function renderSheet() {
         ? stats.logs
             .map((log) => {
               const statusLbl =
-                log.status === 'present' ? 'Present' : log.status === 'absent' ? 'Absent' : 'Off';
+                log.status === 'present'
+                  ? 'Present'
+                  : log.status === 'od'
+                    ? 'OD / Medical'
+                    : log.status === 'absent'
+                      ? 'Absent'
+                      : 'Off';
               const statusColor =
                 log.status === 'present'
                   ? 'var(--status-live)'
-                  : log.status === 'absent'
-                    ? 'var(--cal-cia)'
-                    : 'var(--text-tertiary)';
+                  : log.status === 'od'
+                    ? 'var(--accent)'
+                    : log.status === 'absent'
+                      ? 'var(--cal-cia)'
+                      : 'var(--text-tertiary)';
               return `
                 <div class="att-log-item">
                   <span class="mono">${escapeHtml(formatIsoDateShort(log.isoDate))} · ${log.hours}h</span>
@@ -3221,7 +2543,7 @@ function renderSheet() {
           <div class="btn-row">
             <button type="submit" class="btn-secondary btn-full">Save Marks</button>
           </div>
-          ${renderEseTargetPanelHtml(marksCalc)}
+          ${renderEseTargetPanelHtml(marksCalc, marks)}
         </div>
       </form>
 
@@ -3748,6 +3070,7 @@ document.addEventListener('click', (event) => {
       appState.selectedDate = iso;
       appState.selectedDay = resolveWeekdayForIso(iso);
       appState.activeTab = 'today';
+      closeSheet();
       renderApp();
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
@@ -3908,31 +3231,10 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  if (action === 'save-push-worker-url') {
-    const input = document.getElementById('push-worker-url-input');
-    const raw = input ? input.value : '';
-    const clean = normalizeWorkerUrl(raw);
-    if (raw.trim() && !clean) {
-      appState.pushMessage = 'Enter a valid https:// Cloudflare Worker URL.';
-      renderSheet();
-      return;
-    }
-    store.setPushWorkerUrl(clean);
-    appState.pushMessage = clean ? 'Worker URL saved.' : 'Worker URL cleared.';
-    renderSheet();
-    return;
-  }
-
   if (action === 'toggle-push-sub') {
     if (appState.pushBusy) return;
     const state = store.getState();
-    const input = document.getElementById('push-worker-url-input');
-    const workerUrl = normalizeWorkerUrl(
-      (input && input.value) || state.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL
-    );
-    if (workerUrl && workerUrl !== state.pushWorkerUrl) {
-      store.setPushWorkerUrl(workerUrl);
-    }
+    const workerUrl = DEFAULT_PUSH_WORKER_URL;
 
     const currentlyActive = appState.pushSubscribed && state.pushPrefs && state.pushPrefs.enabled;
     appState.pushBusy = true;
@@ -3993,8 +3295,8 @@ document.addEventListener('click', (event) => {
 
     // Sync updated preferences to Cloudflare Worker if subscribed
     const latest = store.getState();
-    const workerUrl = latest.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
-    if (appState.pushSubscribed && latest.pushPrefs.enabled && workerUrl && cloudSync.getStatus().user) {
+    const workerUrl = DEFAULT_PUSH_WORKER_URL;
+    if (appState.pushSubscribed && latest.pushPrefs.enabled && cloudSync.getStatus().user) {
       cloudSync
         .getIdToken()
         .then((idToken) =>
@@ -4019,8 +3321,7 @@ document.addEventListener('click', (event) => {
 
   if (action === 'send-test-push') {
     if (appState.pushBusy) return;
-    const state = store.getState();
-    const workerUrl = state.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
+    const workerUrl = DEFAULT_PUSH_WORKER_URL;
     appState.pushBusy = true;
     appState.pushMessage = 'Sending test push notification…';
     renderSheet();
@@ -4160,35 +3461,44 @@ document.addEventListener('click', (event) => {
   }
 
   if (action === 'copy-sync-code') {
-    const code = attendanceStore.exportSyncCode();
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard
-        .writeText(code)
-        .then(() => {
-          appState.backupMessage = 'Sync code copied! Paste it on your other device.';
-          renderSheet();
-        })
-        .catch(() => {
-          window.prompt('Copy this sync code:', code);
-        });
-    } else {
-      window.prompt('Copy this sync code:', code);
-    }
+    attendanceStore
+      .exportSyncCodeCompressed()
+      .then((code) => {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard
+            .writeText(code)
+            .then(() => {
+              appState.backupMessage = 'Compressed sync code copied! Paste it on your other device.';
+              renderSheet();
+            })
+            .catch(() => {
+              window.prompt('Copy this sync code:', code);
+            });
+        }
+        window.prompt('Copy this sync code:', code);
+        return undefined;
+      })
+      .catch(() => {
+        appState.backupMessage = 'Could not generate sync code.';
+        renderSheet();
+      });
     return;
   }
 
   if (action === 'paste-sync-code') {
-    const input = window.prompt('Paste your TT1- sync code:');
+    const input = window.prompt('Paste your TT2- or TT1- sync code:');
     if (!input) return;
-    try {
-      const imported = attendanceStore.importSyncCode(input);
-      const count = Object.keys(imported.records).length;
-      appState.backupMessage = `Synced ${count} session${count === 1 ? '' : 's'}, marks & notes.`;
-      renderSheet();
-    } catch {
-      appState.backupMessage = 'Invalid sync code. Please check and try again.';
-      renderSheet();
-    }
+    attendanceStore
+      .importSyncCodeAuto(input)
+      .then((imported) => {
+        const count = Object.keys(imported.records).length;
+        appState.backupMessage = `Synced ${count} session${count === 1 ? '' : 's'}, marks & notes.`;
+        renderSheet();
+      })
+      .catch(() => {
+        appState.backupMessage = 'Invalid sync code. Please check and try again.';
+        renderSheet();
+      });
     return;
   }
 
@@ -4375,8 +3685,10 @@ document.addEventListener('click', (event) => {
   }
 });
 
-// rAF-throttled fast-path preview during drag (only updates theme, readout & header — no full-page rebuild);
-// full view + localStorage persistence commit on slider release ('change').
+// rAF-throttled fast-path preview during drag: patches theme, readout, time & progress bars in-place
+// and only rebuilds header HTML when the active/upcoming class block or mode actually transitions.
+let lastDragStatusSig = null;
+
 sheetDialogEl.addEventListener('input', (event) => {
   if (event.target && event.target.id === 'time-preview-slider') {
     const mins = Number(event.target.value);
@@ -4394,10 +3706,45 @@ sheetDialogEl.addEventListener('input', (event) => {
         if (appState.pendingSliderMinutes !== null && appState.schedule) {
           const previewClock = getClockNow(appState.schedule.meta.timezone, appState.pendingSliderMinutes);
           const { atmo } = applyThemeAndAtmosphere(previewClock);
-          renderHeader(appState.schedule, previewClock, atmo);
           const readout = document.getElementById('preview-readout');
           if (readout) {
             readout.textContent = `${previewClock.timeLabel} · ${atmo.periodLabel}`;
+          }
+
+          const prefs = store.getState();
+          const calDay = getCalendarDay(appState.calendar, previewClock.isoDate);
+          const status = computeLiveStatus(appState.schedule, previewClock, prefs.labBatch, calDay);
+          const sig = [
+            appState.activeTab,
+            status.mode,
+            status.currentBlock ? status.currentBlock.id : '',
+            status.nextBlock ? status.nextBlock.id : '',
+            Boolean(headerEl.querySelector('.preview-pill'))
+          ].join('|');
+
+          const subTimeEl = document.getElementById('header-subtitle-time');
+          const pillTimeEl = document.getElementById('header-preview-label');
+          const dayFillEl = headerEl.querySelector('.day-track-fill');
+          const dayMetaEl = document.getElementById('day-track-period');
+          const classFillEl = headerEl.querySelector('.status-class-fill');
+          const stateEl = headerEl.querySelector('.status-state');
+
+          if (sig === lastDragStatusSig && subTimeEl) {
+            subTimeEl.textContent = `${previewClock.timeLabel} IST`;
+            if (pillTimeEl) pillTimeEl.textContent = `Preview ${previewClock.timeLabel}`;
+            if (dayFillEl) dayFillEl.style.width = `${status.dayProgressPct.toFixed(1)}%`;
+            if (dayMetaEl) dayMetaEl.textContent = `${atmo.periodLabel} · ${Math.round(status.dayProgressPct)}% of day`;
+            if (status.mode === 'active') {
+              if (classFillEl) classFillEl.style.width = `${status.progressPct.toFixed(1)}%`;
+              if (stateEl) stateEl.textContent = `Now · Ends in ${formatDurationCompact(status.remainingMin)}`;
+            } else if (status.mode === 'upcoming' && stateEl) {
+              const primaryCourse = appState.schedule.courses[status.nextBlock.courses[0]];
+              const shortRoom = getVenueDisplay(primaryCourse).text.split(',')[0];
+              stateEl.textContent = `Next · ${formatDurationCompact(status.startsInMin)} · ${shortRoom}`;
+            }
+          } else {
+            lastDragStatusSig = sig;
+            renderHeader(appState.schedule, previewClock, atmo);
           }
         }
       });
@@ -4935,13 +4282,26 @@ async function forceRefreshApp(triggerBtn = null) {
       }
     }
 
-    // 2. Clear cached app shell & JSON entries so every file reloads fresh (localStorage stays intact)
-    if ('caches' in window) {
+    // 2. If no new SW took over, revalidate cached precache entries in-place
+    //    without wiping the cache (prevents losing offline support if network drops mid-reload)
+    if (!userTriggeredSwUpdate && 'caches' in window) {
       const keys = await caches.keys();
-      await Promise.all(keys.map((key) => caches.delete(key)));
+      const activeKey = keys.find((k) => k.startsWith('timetable-pwa-'));
+      if (activeKey) {
+        const cache = await caches.open(activeKey);
+        const requests = await cache.keys();
+        await Promise.allSettled(
+          requests.map(async (req) => {
+            const fresh = await fetch(new Request(req.url, { cache: 'reload', credentials: 'same-origin' }));
+            if (fresh && fresh.status === 200 && fresh.type === 'basic') {
+              await cache.put(req, fresh);
+            }
+          })
+        );
+      }
     }
   } catch {
-    // Fall through to hard reload even if SW/Cache API throws
+    // Fall through to reload even if SW/Cache API throws
   }
 
   if (!refreshingForSw) {

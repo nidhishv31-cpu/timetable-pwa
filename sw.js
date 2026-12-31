@@ -7,7 +7,7 @@
    - Guaranteed non-null Response fallbacks when offline
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v38';
+const CACHE_VERSION = 'timetable-pwa-v39';
 
 const PRECACHE_ASSETS = [
   './index.html',
@@ -24,6 +24,8 @@ const PRECACHE_ASSETS = [
   './js/push-client.js',
   './js/ics-export.js',
   './js/marks-view.js',
+  './js/calendar-view.js',
+  './js/friends-view.js',
   './js/time-engine.js',
   './js/icons.js',
   './js/app.js',
@@ -192,6 +194,20 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+function resolveScopedNotificationUrl(rawUrl) {
+  const fallback = new URL('./?tab=today', self.registration.scope).href;
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('./')) return fallback;
+  try {
+    const resolved = new URL(rawUrl, self.registration.scope);
+    if (resolved.origin !== self.location.origin || !resolved.href.startsWith(self.registration.scope)) {
+      return fallback;
+    }
+    return resolved.href;
+  } catch {
+    return fallback;
+  }
+}
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Timetable',
@@ -204,10 +220,12 @@ self.addEventListener('push', (event) => {
     try {
       const parsed = event.data.json();
       if (parsed && typeof parsed === 'object') {
+        const scopedHref = resolveScopedNotificationUrl(parsed.url);
+        const safeRelUrl = './' + scopedHref.slice(self.registration.scope.length);
         payload = {
           title: typeof parsed.title === 'string' && parsed.title ? parsed.title : payload.title,
           body: typeof parsed.body === 'string' ? parsed.body : payload.body,
-          url: typeof parsed.url === 'string' && parsed.url.startsWith('./') ? parsed.url : './?tab=today',
+          url: safeRelUrl,
           tag: typeof parsed.tag === 'string' && parsed.tag ? parsed.tag : payload.tag
         };
       }
@@ -235,7 +253,7 @@ self.addEventListener('notificationclick', (event) => {
     event.notification.data && typeof event.notification.data.url === 'string'
       ? event.notification.data.url
       : './?tab=today';
-  const targetUrl = new URL(relUrl, self.registration.scope).href;
+  const targetUrl = resolveScopedNotificationUrl(relUrl);
   const targetTab = new URL(targetUrl).searchParams.get('tab') || 'today';
 
   event.waitUntil(

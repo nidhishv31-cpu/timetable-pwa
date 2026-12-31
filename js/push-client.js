@@ -23,14 +23,29 @@ export function normalizeWorkerUrl(raw) {
   if (!trimmed) return '';
   try {
     const parsed = new URL(trimmed);
-    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-    if (parsed.protocol !== 'https:' && !(isLocal && parsed.protocol === 'http:')) {
-      return '';
-    }
-    return parsed.origin;
+    const defaultOrigin = new URL(DEFAULT_PUSH_WORKER_URL).origin;
+    if (parsed.origin === defaultOrigin) return defaultOrigin;
+    const isLocalPage =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+    const isLocalTarget =
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+    if (isLocalPage && isLocalTarget) return parsed.origin;
+    return '';
   } catch {
     return '';
   }
+}
+
+function bytesEqual(a, b) {
+  if (!a || !b || a.byteLength !== b.byteLength) return false;
+  const viewA = a instanceof Uint8Array ? a : new Uint8Array(a);
+  const viewB = b instanceof Uint8Array ? b : new Uint8Array(b);
+  for (let i = 0; i < viewA.length; i += 1) {
+    if (viewA[i] !== viewB[i]) return false;
+  }
+  return true;
 }
 
 export function isStandalonePwa() {
@@ -80,7 +95,7 @@ async function fetchWorkerHealth(workerUrl) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data || !data.ok) {
-    throw new Error('Push server is unreachable. Check your Cloudflare Worker URL.');
+    throw new Error('Push server is unreachable. Check your connection and try again.');
   }
   if (!data.configured || !data.vapidPublicKey) {
     throw new Error('Push server is missing VAPID keys. Configure VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY.');
@@ -89,10 +104,7 @@ async function fetchWorkerHealth(workerUrl) {
 }
 
 export async function subscribeDevicePush({ workerUrl, idToken, prefs }) {
-  const cleanUrl = normalizeWorkerUrl(workerUrl);
-  if (!cleanUrl) {
-    throw new Error('Enter your Cloudflare Worker URL first.');
-  }
+  const cleanUrl = normalizeWorkerUrl(workerUrl || DEFAULT_PUSH_WORKER_URL) || DEFAULT_PUSH_WORKER_URL;
   if (!idToken) {
     throw new Error('Sign in with Google first so push alerts are linked to your account.');
   }
@@ -112,13 +124,22 @@ export async function subscribeDevicePush({ workerUrl, idToken, prefs }) {
   }
 
   const health = await fetchWorkerHealth(cleanUrl);
+  const expectedKey = urlBase64ToUint8Array(health.vapidPublicKey);
   const reg = await navigator.serviceWorker.ready;
   let subscription = await reg.pushManager.getSubscription();
+
+  // Re-subscribe cleanly if VAPID key rotated since the existing subscription was created
+  if (subscription && subscription.options && subscription.options.applicationServerKey) {
+    if (!bytesEqual(subscription.options.applicationServerKey, expectedKey)) {
+      await subscription.unsubscribe().catch(() => {});
+      subscription = null;
+    }
+  }
 
   if (!subscription) {
     subscription = await reg.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(health.vapidPublicKey)
+      applicationServerKey: expectedKey
     });
   }
 

@@ -4209,6 +4209,72 @@ select {
 }
 
 /* ==========================================================================
+   Utility Classes, Offscreen Containment & Accessibility Media Queries
+   ========================================================================== */
+
+.u-mt-8 {
+  margin-top: 8px;
+}
+
+.u-text-tertiary {
+  color: var(--text-tertiary);
+}
+
+.cal-legend-swatch--wd {
+  background: var(--border-strong);
+}
+
+.cal-legend-swatch--cia {
+  background: var(--cal-cia);
+}
+
+.cal-legend-swatch--holiday {
+  background: var(--cal-holiday);
+}
+
+.cal-legend-swatch--fest {
+  background: var(--cal-fest);
+}
+
+.cal-legend-swatch--event {
+  background: var(--cal-event);
+}
+
+.cal-legend-swatch--attended {
+  background: var(--status-live);
+  border-radius: 50%;
+}
+
+.cal-legend-swatch--missed {
+  background: var(--cal-cia);
+  border-radius: 50%;
+}
+
+/* Defer layout/paint for below-the-fold list items with intrinsic size placeholders */
+.cal-event-card,
+.att-log-item,
+.unmarked-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4.2rem;
+}
+
+/* Respect Reduced Transparency preferences & reduce mobile GPU backdrop-filter cost */
+@media (prefers-reduced-transparency: reduce) {
+  .status-card,
+  .tab-bar-inner,
+  .sheet-dialog,
+  .app-toast,
+  [data-theme="glass"] .status-card,
+  [data-theme="glass"] .tab-bar-inner,
+  [data-theme="glass"] .sheet-dialog,
+  [data-theme="glass"] .day-selector {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: var(--bg-surface) !important;
+  }
+}
+
+/* ==========================================================================
    Reduced Motion Respect
    ========================================================================== */
 

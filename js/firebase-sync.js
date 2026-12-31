@@ -309,19 +309,24 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
             // are authoritative so deletions on another device propagate without resurrecting.
             const authoritativeRemote =
               hasSyncedOnce && !snap.metadata.hasPendingWrites && !snap.metadata.fromCache;
-            applyRemoteData(data, authoritativeRemote);
+            const localWonMerge = applyRemoteData(data, authoritativeRemote);
             hasSyncedOnce = true;
+
+            if (localWonMerge && !snap.metadata.hasPendingWrites) {
+              schedulePush();
+            }
 
             const timeStr = new Date().toLocaleTimeString('en-US', {
               hour: 'numeric',
               minute: '2-digit'
             });
             emit({
-              state: snap.metadata.hasPendingWrites ? 'syncing' : 'synced',
+              state: snap.metadata.hasPendingWrites || localWonMerge ? 'syncing' : 'synced',
               lastSyncedAt: timeStr,
-              message: snap.metadata.hasPendingWrites
-                ? 'Syncing changes…'
-                : `Synced · ${timeStr}`
+              message:
+                snap.metadata.hasPendingWrites || localWonMerge
+                  ? 'Syncing changes…'
+                  : `Synced · ${timeStr}`
             });
           },
           (err) => {
@@ -425,23 +430,33 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     return out;
   }
 
+  function stableJson(obj) {
+    if (obj === null || typeof obj !== 'object') return JSON.stringify(obj);
+    if (Array.isArray(obj)) return `[${obj.map(stableJson).join(',')}]`;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(',')}}`;
+  }
+
   function applyRemoteData(data, authoritativeRemote = false) {
     applyingRemote = true;
+    let localWonMerge = false;
     try {
       const localAtt = attendanceStore.getState();
       const remotePrefs = isPlainObj(data.prefs) ? data.prefs : null;
       const remoteVenues = remotePrefs && isPlainObj(remotePrefs.customVenues) ? remotePrefs.customVenues : {};
       const localVenues = prefsStore.getState().customVenues || {};
 
+      const remoteCanonical = {
+        version: 1,
+        targetPct: data.targetPct === 80 ? 80 : 75,
+        records: clonePlainObj(data.records),
+        baselines: clonePlainObj(data.baselines),
+        marks: clonePlainObj(data.marks),
+        notes: clonePlainObj(data.notes)
+      };
+
       const nextPayload = authoritativeRemote
-        ? {
-            version: 1,
-            targetPct: data.targetPct === 80 ? 80 : 75,
-            records: clonePlainObj(data.records),
-            baselines: clonePlainObj(data.baselines),
-            marks: clonePlainObj(data.marks),
-            notes: clonePlainObj(data.notes)
-          }
+        ? remoteCanonical
         : {
             version: 1,
             targetPct: data.targetPct === 80 ? 80 : 75,
@@ -457,11 +472,22 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
         attendanceStore.importJson(JSON.stringify(nextPayload));
       }
 
+      const mergedVenues = authoritativeRemote
+        ? clonePlainObj(remoteVenues)
+        : safeObjectMerge(localVenues, remoteVenues);
+
+      if (!authoritativeRemote) {
+        if (
+          stableJson(nextPayload) !== stableJson(remoteCanonical) ||
+          stableJson(mergedVenues) !== stableJson(clonePlainObj(remoteVenues))
+        ) {
+          localWonMerge = true;
+        }
+      }
+
       if (remotePrefs) {
         const patch = {
-          customVenues: authoritativeRemote
-            ? clonePlainObj(remoteVenues)
-            : safeObjectMerge(localVenues, remoteVenues)
+          customVenues: mergedVenues
         };
         if (remotePrefs.theme) patch.theme = remotePrefs.theme;
         if (remotePrefs.glassTint) patch.glassTint = remotePrefs.glassTint;
@@ -478,6 +504,7 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     } finally {
       applyingRemote = false;
     }
+    return localWonMerge;
   }
 
   function buildPayload() {

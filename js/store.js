@@ -260,66 +260,50 @@ export function createStore() {
     setTheme(theme) {
       if (!VALID_THEMES.includes(theme)) return;
       if (state.theme === theme) return;
-      state = { ...state, theme };
-      safeWrite(state);
-      notify();
+      persist({ ...state, theme });
     },
 
     setGlassTint(tint) {
       if (!VALID_GLASS_TINTS.includes(tint)) return;
       if (state.glassTint === tint) return;
-      state = { ...state, glassTint: tint };
-      safeWrite(state);
-      notify();
+      persist({ ...state, glassTint: tint });
     },
 
     setWarmTint(tint) {
       if (!VALID_WARM_TINTS.includes(tint)) return;
       if (state.warmTint === tint) return;
-      state = { ...state, warmTint: tint };
-      safeWrite(state);
-      notify();
+      persist({ ...state, warmTint: tint });
     },
 
     setLabBatch(labBatch) {
       if (!VALID_LAB_BATCHES.includes(labBatch)) return;
       if (state.labBatch === labBatch) return;
-      state = { ...state, labBatch };
-      safeWrite(state);
-      notify();
+      persist({ ...state, labBatch });
     },
 
     setReminderEnabled(enabled) {
       const next = Boolean(enabled);
       if (state.reminderEnabled === next) return;
-      state = { ...state, reminderEnabled: next };
-      safeWrite(state);
-      notify();
+      persist({ ...state, reminderEnabled: next });
     },
 
     setPushWorkerUrl(url) {
       const next = sanitizeWorkerUrl(url);
       if (state.pushWorkerUrl === next) return;
-      state = { ...state, pushWorkerUrl: next };
-      safeWrite(state);
-      notify();
+      persist({ ...state, pushWorkerUrl: next });
     },
 
     updatePushPrefs(patch) {
       if (!patch || typeof patch !== 'object') return;
       const merged = sanitizePushPrefs({ ...state.pushPrefs, ...patch });
       if (shallowEqualObj(state.pushPrefs, merged)) return;
-      state = { ...state, pushPrefs: merged };
-      safeWrite(state);
-      notify();
+      persist({ ...state, pushPrefs: merged });
     },
 
     replaceCustomVenues(rawVenues) {
       const nextVenues = sanitizeCustomVenues(rawVenues);
       if (shallowEqualObj(state.customVenues, nextVenues)) return;
-      state = { ...state, customVenues: nextVenues };
-      safeWrite(state);
-      notify();
+      persist({ ...state, customVenues: nextVenues });
     },
 
     batchUpdate(patch) {
@@ -366,9 +350,7 @@ export function createStore() {
         }
       }
       if (!changed) return;
-      state = next;
-      safeWrite(state);
-      notify();
+      persist(next);
     },
 
     setCustomVenue(courseCode, value) {
@@ -386,9 +368,7 @@ export function createStore() {
       } else {
         nextVenues[courseCode] = sanitized;
       }
-      state = { ...state, customVenues: nextVenues };
-      safeWrite(state);
-      notify();
+      persist({ ...state, customVenues: nextVenues });
     },
 
     resetCustomVenue(courseCode) {
@@ -402,9 +382,7 @@ export function createStore() {
       if (!Object.prototype.hasOwnProperty.call(state.customVenues, courseCode)) return;
       const nextVenues = { ...state.customVenues };
       delete nextVenues[courseCode];
-      state = { ...state, customVenues: nextVenues };
-      safeWrite(state);
-      notify();
+      persist({ ...state, customVenues: nextVenues });
     },
 
     setPreviewMinutes(minutes, options = { persist: true }) {
@@ -415,7 +393,11 @@ export function createStore() {
       const changed = state.previewMinutes !== next;
       state = { ...state, previewMinutes: next };
       if (options.persist !== false) {
-        safeWrite(state);
+        const ok = safeWrite(state);
+        if (!ok && !storageFailed) {
+          storageFailed = true;
+          storageErrorListeners.forEach((fn) => fn());
+        }
       }
       if (changed) {
         notify();

@@ -55,24 +55,36 @@ export function getIstParts(dateInput = Date.now()) {
 
 /**
  * Resolves the effective timetable day key ('mon'..'fri') for a given IST date,
- * or returns null on Sundays, non-working Saturdays, holidays, CIA, or fest days.
+ * or returns null on Sundays, non-working Saturdays, holidays, CIA, fest, exam,
+ * or non-instructional / post-semester days.
  */
 export function resolveActiveDayKey(istParts, calendar) {
   const calEntry = calendar?.days?.[istParts.dateKey] || null;
 
   if (calEntry) {
-    if (calEntry.type === 'holiday' || calEntry.type === 'cia' || calEntry.type === 'fest') {
-      return null;
-    }
     if (calEntry.follows && ['mon', 'tue', 'wed', 'thu', 'fri'].includes(calEntry.follows)) {
       return calEntry.follows;
     }
-    if (calEntry.wd && ['mon', 'tue', 'wed', 'thu', 'fri'].includes(istParts.weekdayKey)) {
+    if (typeof calEntry.wd === 'number' && ['mon', 'tue', 'wed', 'thu', 'fri'].includes(istParts.weekdayKey)) {
       return istParts.weekdayKey;
+    }
+    // Non-class calendar entry (holiday, cia, fest, exam, non-working event)
+    return null;
+  }
+
+  // When calendar.json defines explicit semesters & days, any unlisted date
+  // (e.g. exam gap days, post-semester vacation, pre-semester break, non-working Sat/Sun)
+  // has no regular classes.
+  if (calendar?.days && Object.keys(calendar.days).length > 0 && calendar?.semesters) {
+    const semesters = Object.values(calendar.semesters).filter(
+      (s) => s && typeof s.start === 'string' && typeof s.end === 'string'
+    );
+    if (semesters.length > 0) {
+      return null;
     }
   }
 
-  // Fallback outside calendar.json date bounds: Mon–Fri are class days, Sat/Sun are off
+  // Fallback only when no calendar data is provided: Mon–Fri are class days
   if (['mon', 'tue', 'wed', 'thu', 'fri'].includes(istParts.weekdayKey)) {
     return istParts.weekdayKey;
   }

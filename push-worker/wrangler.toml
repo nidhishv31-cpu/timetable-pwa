@@ -4,9 +4,15 @@ compatibility_date = "2025-01-01"
 
 [vars]
 FIREBASE_PROJECT_ID = "timetable-ece69"
-ALLOWED_ORIGINS = "https://nidhishv31-cpu.github.io,http://localhost:4173,http://127.0.0.1:4173"
+ALLOWED_ORIGINS = "https://nidhishv31-cpu.github.io"
 VAPID_SUBJECT = "mailto:nidhishv31@gmail.com"
 # Set after running `npm run gen:vapid` (safe to commit — public key only)
+VAPID_PUBLIC_KEY = "BARoXAhSNq-2aJr075-Wq5zw_GXzKwpZbsqA3_dHE5uxJGgWq6SzecLeaRvGQ8MvEHeoWodGUSvtlFw6rtCY4ek"
+
+[env.dev.vars]
+FIREBASE_PROJECT_ID = "timetable-ece69"
+ALLOWED_ORIGINS = "https://nidhishv31-cpu.github.io,http://localhost:4173,http://127.0.0.1:4173"
+VAPID_SUBJECT = "mailto:nidhishv31@gmail.com"
 VAPID_PUBLIC_KEY = "BARoXAhSNq-2aJr075-Wq5zw_GXzKwpZbsqA3_dHE5uxJGgWq6SzecLeaRvGQ8MvEHeoWodGUSvtlFw6rtCY4ek"
 
 # Runs every 5 minutes Mon-Sat from 03:00–12:55 UTC (= 08:30–18:25 IST)

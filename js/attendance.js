@@ -463,14 +463,47 @@ export function createAttendanceStore() {
       });
       const bytes = new TextEncoder().encode(json);
       let bin = '';
-      for (const byte of bytes) bin += String.fromCharCode(byte);
+      for (let i = 0; i < bytes.length; i += 8192) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
       return 'TT1-' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    },
+
+    async exportSyncCodeCompressed() {
+      const json = JSON.stringify({
+        v: 1,
+        t: state.targetPct,
+        r: state.records,
+        b: state.baselines,
+        m: state.marks,
+        n: state.notes
+      });
+      const rawBytes = new TextEncoder().encode(json);
+      if (typeof CompressionStream === 'function') {
+        try {
+          const stream = new Blob([rawBytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+          const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+          if (compressed.byteLength < rawBytes.byteLength) {
+            let bin = '';
+            for (let i = 0; i < compressed.length; i += 8192) {
+              bin += String.fromCharCode(...compressed.subarray(i, i + 8192));
+            }
+            return 'TT2-' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+          }
+        } catch {
+          // Fall back to TT1- uncompressed format
+        }
+      }
+      return this.exportSyncCode();
     },
 
     importSyncCode(code) {
       const trimmed = String(code || '').trim();
       if (trimmed.length > 360000) {
         throw new Error('Sync code exceeds maximum allowed length.');
+      }
+      if (trimmed.startsWith('TT2-')) {
+        throw new Error('Use async importSyncCodeAuto for compressed TT2- sync codes.');
       }
       const body = trimmed.startsWith('TT1-') ? trimmed.slice(4) : trimmed;
       const base64 = body.replace(/-/g, '+').replace(/_/g, '/');
@@ -482,6 +515,56 @@ export function createAttendanceStore() {
       if (json.length > 262144) {
         throw new Error('Decoded sync payload exceeds 256 KB limit.');
       }
+      const parsed = JSON.parse(json);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Invalid sync code payload.');
+      }
+      return this.importPayload({
+        targetPct: parsed.t ?? parsed.targetPct,
+        records: parsed.r ?? parsed.records,
+        baselines: parsed.b ?? parsed.baselines,
+        marks: parsed.m ?? parsed.marks,
+        notes: parsed.n ?? parsed.notes
+      });
+    },
+
+    async importSyncCodeAuto(code) {
+      const trimmed = String(code || '').trim();
+      if (trimmed.length > 360000) {
+        throw new Error('Sync code exceeds maximum allowed length.');
+      }
+      if (!trimmed.startsWith('TT2-')) {
+        return this.importSyncCode(trimmed);
+      }
+      if (typeof DecompressionStream !== 'function') {
+        throw new Error('Compressed sync codes are not supported in this browser.');
+      }
+      const body = trimmed.slice(4);
+      const base64 = body.replace(/-/g, '+').replace(/_/g, '/');
+      const padLen = (4 - (base64.length % 4)) % 4;
+      const bin = atob(base64 + '='.repeat(padLen));
+      const compressed = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+      const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      const reader = stream.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > 262144) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Decoded sync payload exceeds 256 KB limit.');
+        }
+        chunks.push(value);
+      }
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.byteLength;
+      }
+      const json = new TextDecoder().decode(out);
       const parsed = JSON.parse(json);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('Invalid sync code payload.');
@@ -916,12 +999,26 @@ export function getNextCiaCountdown(calendar, todayIso) {
   return null;
 }
 
+const dayAttendanceMapCache = new WeakMap();
+const unmarkedDaysResultCache = new WeakMap();
+
 /**
  * Returns working days between SEMESTER_START_ISO (Jan 4, 2027) and todayIso (inclusive)
- * that have no recorded attendance entries yet.
+ * that have no recorded attendance entries yet. WeakMap-memoized per attendanceState.
  */
 export function getUnmarkedWorkingDays(calendar, attendanceState, todayIso) {
   if (!calendar || !calendar.days || !isAttendanceDateAllowed(todayIso)) return [];
+
+  if (attendanceState && typeof attendanceState === 'object') {
+    const cachedByCal = unmarkedDaysResultCache.get(attendanceState);
+    if (cachedByCal) {
+      const byDate = cachedByCal.get(calendar);
+      if (byDate && byDate.has(todayIso)) {
+        return byDate.get(todayIso);
+      }
+    }
+  }
+
   let workingDays = evenWorkingDaysCache.get(calendar);
   if (!workingDays) {
     workingDays = [];
@@ -942,13 +1039,35 @@ export function getUnmarkedWorkingDays(calendar, attendanceState, todayIso) {
     if (iso > todayIso) break;
     if (!markedDates.has(iso)) unmarked.push(iso);
   }
+
+  if (attendanceState && typeof attendanceState === 'object') {
+    let cachedByCal = unmarkedDaysResultCache.get(attendanceState);
+    if (!cachedByCal) {
+      cachedByCal = new WeakMap();
+      unmarkedDaysResultCache.set(attendanceState, cachedByCal);
+    }
+    let byDate = cachedByCal.get(calendar);
+    if (!byDate) {
+      byDate = new Map();
+      cachedByCal.set(calendar, byDate);
+    }
+    if (byDate.size >= 16) byDate.clear();
+    byDate.set(todayIso, unmarked);
+  }
+
   return unmarked;
 }
 
 /**
  * Builds an ISO-date -> status Map in a single pass over attendance records.
+ * WeakMap-memoized by attendanceState; counts both 'present' and 'od' as attended.
  */
 export function buildDayAttendanceMap(attendanceState) {
+  if (attendanceState && typeof attendanceState === 'object') {
+    const cached = dayAttendanceMapCache.get(attendanceState);
+    if (cached) return cached;
+  }
+
   const counts = new Map();
   const records = (attendanceState && attendanceState.records) || {};
   for (const [key, rec] of Object.entries(records)) {
@@ -959,7 +1078,7 @@ export function buildDayAttendanceMap(attendanceState) {
       c = { present: 0, absent: 0, cancelled: 0 };
       counts.set(iso, c);
     }
-    if (rec.status === 'present') c.present += 1;
+    if (rec.status === 'present' || rec.status === 'od') c.present += 1;
     else if (rec.status === 'absent') c.absent += 1;
     else if (rec.status === 'cancelled') c.cancelled += 1;
   }
@@ -970,6 +1089,10 @@ export function buildDayAttendanceMap(attendanceState) {
     else if (c.absent > 0) map.set(iso, 'absent');
     else if (c.cancelled > 0) map.set(iso, 'cancelled');
   }
+
+  if (attendanceState && typeof attendanceState === 'object') {
+    dayAttendanceMapCache.set(attendanceState, map);
+  }
   return map;
 }
 
@@ -978,21 +1101,7 @@ export function buildDayAttendanceMap(attendanceState) {
  */
 export function getDayAttendanceStatus(isoDate, attendanceState) {
   if (!isAttendanceDateAllowed(isoDate) || !attendanceState || !attendanceState.records) return null;
-  let present = 0;
-  let absent = 0;
-  let cancelled = 0;
-  const prefix = `${isoDate}|`;
-  for (const [key, rec] of Object.entries(attendanceState.records)) {
-    if (!key.startsWith(prefix)) continue;
-    if (rec.status === 'present') present += 1;
-    else if (rec.status === 'absent') absent += 1;
-    else if (rec.status === 'cancelled') cancelled += 1;
-  }
-  if (present === 0 && absent === 0 && cancelled === 0) return null;
-  if (present > 0 && absent > 0) return 'mixed';
-  if (present > 0) return 'present';
-  if (absent > 0) return 'absent';
-  return 'cancelled';
+  return buildDayAttendanceMap(attendanceState).get(isoDate) || null;
 }
 
 /**

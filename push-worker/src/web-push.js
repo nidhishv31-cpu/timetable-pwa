@@ -7,6 +7,17 @@
    ========================================================================== */
 
 const encoder = new TextEncoder();
+const VAPID_JWT_LIFETIME_SEC = 12 * 3600;
+const VAPID_CACHE_TTL_MS = 10 * 3600 * 1000;
+
+// Isolate-scoped caches to avoid re-importing JWK and re-signing ECDSA per device
+const vapidKeyCache = new Map();
+const vapidAuthCache = new Map();
+
+export function clearVapidCache() {
+  vapidKeyCache.clear();
+  vapidAuthCache.clear();
+}
 
 export function toBase64Url(bytes) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -61,10 +72,11 @@ async function hkdfExpand(prk, info, length) {
   return block.slice(0, length);
 }
 
-/**
- * Builds an RFC 8292 VAPID Authorization header (`vapid t=<jwt>, k=<pub>`).
- */
-export async function buildVapidAuthorization(endpoint, { subject, publicKey, privateKey }) {
+async function getVapidSigningKey(publicKey, privateKey) {
+  const cacheKey = `${publicKey}:${privateKey}`;
+  const cached = vapidKeyCache.get(cacheKey);
+  if (cached) return cached;
+
   const pubBytes = fromBase64Url(publicKey);
   if (pubBytes.length !== 65 || pubBytes[0] !== 0x04) {
     throw new Error('VAPID_PUBLIC_KEY must be an uncompressed 65-byte P-256 key');
@@ -88,8 +100,26 @@ export async function buildVapidAuthorization(endpoint, { subject, publicKey, pr
     ['sign']
   );
 
+  if (vapidKeyCache.size >= 8) vapidKeyCache.clear();
+  vapidKeyCache.set(cacheKey, signingKey);
+  return signingKey;
+}
+
+/**
+ * Builds an RFC 8292 VAPID Authorization header (`vapid t=<jwt>, k=<pub>`).
+ * Caches imported signing keys and signed headers per push-service origin (`aud`).
+ */
+export async function buildVapidAuthorization(endpoint, { subject, publicKey, privateKey }) {
   const aud = new URL(endpoint).origin;
-  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+  const authKey = `${aud}|${subject}|${publicKey}|${privateKey}`;
+  const now = Date.now();
+  const cachedAuth = vapidAuthCache.get(authKey);
+  if (cachedAuth && now < cachedAuth.expiresAt) {
+    return cachedAuth.header;
+  }
+
+  const signingKey = await getVapidSigningKey(publicKey, privateKey);
+  const exp = Math.floor(now / 1000) + VAPID_JWT_LIFETIME_SEC;
   const headerB64 = toBase64Url(encoder.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const payloadB64 = toBase64Url(encoder.encode(JSON.stringify({ aud, exp, sub: subject })));
   const signingInput = encoder.encode(`${headerB64}.${payloadB64}`);
@@ -98,7 +128,11 @@ export async function buildVapidAuthorization(endpoint, { subject, publicKey, pr
     await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signingKey, signingInput)
   );
   const jwt = `${headerB64}.${payloadB64}.${toBase64Url(signature)}`;
-  return `vapid t=${jwt}, k=${publicKey}`;
+  const header = `vapid t=${jwt}, k=${publicKey}`;
+
+  if (vapidAuthCache.size >= 32) vapidAuthCache.clear();
+  vapidAuthCache.set(authKey, { header, expiresAt: now + VAPID_CACHE_TTL_MS });
+  return header;
 }
 
 /**
@@ -170,8 +204,10 @@ export async function encryptAes128Gcm(plaintext, subscription) {
  */
 export async function buildAes128GcmPushRequest(data, subscription, vapid, options = {}) {
   const jsonText = typeof data === 'string' ? data : JSON.stringify(data);
-  const body = await encryptAes128Gcm(jsonText, subscription);
-  const authorization = await buildVapidAuthorization(subscription.endpoint, vapid);
+  const [body, authorization] = await Promise.all([
+    encryptAes128Gcm(jsonText, subscription),
+    buildVapidAuthorization(subscription.endpoint, vapid)
+  ]);
 
   return {
     method: 'POST',

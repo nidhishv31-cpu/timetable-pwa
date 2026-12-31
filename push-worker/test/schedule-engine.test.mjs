@@ -28,9 +28,13 @@ test('skips holidays (Pongal 2027-01-15)', () => {
   assert.equal(due.length, 0);
 });
 
-test('skips CIA exam days (2027-02-03) and fest days (2027-02-19)', () => {
+test('skips CIA exam days (2027-02-03), fest days (2027-02-19), university exam days, and post-semester days', () => {
   assert.equal(resolveActiveDayKey(getIstParts(istMs('2027-02-03T08:35:00')), calendar), null);
   assert.equal(resolveActiveDayKey(getIstParts(istMs('2027-02-19T08:35:00')), calendar), null);
+  assert.equal(resolveActiveDayKey(getIstParts(istMs('2027-04-29T08:35:00')), calendar), null);
+  assert.equal(resolveActiveDayKey(getIstParts(istMs('2027-05-10T08:35:00')), calendar), null);
+  assert.equal(resolveActiveDayKey(getIstParts(istMs('2027-05-12T08:35:00')), calendar), null);
+  assert.equal(resolveActiveDayKey(getIstParts(istMs('2027-06-15T08:35:00')), calendar), null);
 });
 
 test('follows Friday timetable on working Saturday (2027-01-09)', () => {
