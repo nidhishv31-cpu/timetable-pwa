@@ -29,7 +29,7 @@
     document.documentElement.setAttribute('data-warm-tint', warmTint);
     var meta = document.getElementById('meta-theme-color');
     if (meta) {
-      var glassColor = tint === 'indigo' ? '#252A4A' : tint === 'mist' ? '#3B424B' : '#324354';
+      var glassColor = tint === 'indigo' ? '#30365E' : tint === 'mist' ? '#444B54' : '#3E5062';
       var warmColor =
         warmTint === 'brass' ? '#1E1A15' : warmTint === 'botanical' ? '#E4ECE0' : '#F7EFE1';
       meta.setAttribute(
@@ -39,7 +39,7 @@
           : resolved === 'glass'
             ? glassColor
             : resolved === 'dark'
-              ? '#101012'
+              ? '#1A1A1E'
               : '#FFF0E3'
       );
     }

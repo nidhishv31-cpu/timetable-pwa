@@ -351,10 +351,10 @@ function applyThemeAndAtmosphere(clock) {
           : atmo.startColor
       : resolved === 'glass'
         ? glassTint === 'indigo'
-          ? '#252A4A'
+          ? '#30365E'
           : glassTint === 'mist'
-            ? '#3B424B'
-            : atmo.startColor
+            ? '#444B54'
+            : '#3E5062'
         : atmo.startColor;
   if (metaThemeEl && metaThemeEl.getAttribute('content') !== metaColor) {
     metaThemeEl.setAttribute('content', metaColor);
@@ -622,14 +622,11 @@ function renderHeader(schedule, clock, atmo) {
   let subtitleText = `${escapeHtml(shortDay)}, ${escapeHtml(clock.dateLabel)} · <span class="mono">${escapeHtml(
     clock.timeLabel
   )} IST</span>`;
-  if (appState.activeTab === 'courses') {
-    const targetPct = attendanceStore.getState().targetPct || 75;
-    subtitleText = `Section ${escapeHtml(schedule.meta.section)} · ${targetPct}% SASTRA Rule`;
-  } else if (appState.activeTab === 'marks') {
-    subtitleText = 'SASTRA B.Tech · 50% CIA + 50% ESE';
+  if (appState.activeTab === 'courses' || appState.activeTab === 'marks') {
+    subtitleText = '';
   } else if (appState.activeTab === 'calendar' && appState.calendar) {
     const semLabel = appState.calendar.semesters.even?.label || 'Even Sem 2027';
-    subtitleText = `${escapeHtml(semLabel)} · ${escapeHtml(appState.calendar.meta.programme)}`;
+    subtitleText = escapeHtml(semLabel);
   } else if (appState.activeTab === 'friends') {
     const activeFriend = appState.friends.find((f) => f.id === appState.selectedFriendId) || appState.friends[0];
     if (activeFriend) {
@@ -674,7 +671,7 @@ function renderHeader(schedule, clock, atmo) {
     <div class="header-bar">
       <div class="header-title-group">
         <h1 class="header-title">${titles[appState.activeTab]}</h1>
-        <div class="header-subtitle">${subtitleText}</div>
+        ${subtitleText ? `<div class="header-subtitle">${subtitleText}</div>` : ''}
       </div>
       <div class="header-actions">
         ${previewBadge}
@@ -2262,15 +2259,7 @@ function renderFriendsView(schedule, clock) {
 
 function renderEseTargetPanelHtml(calc) {
   if (!calc || !calc.hasAny || calc.totalOutOf50 === null) {
-    return `
-      <p class="sheet-helper" style="margin-top:8px">
-        ${
-          calc && calc.isLab
-            ? 'Enter your Lab Internal score (/50 = Pre-Lab 10 + Observation 30 + Viva 10) to see required End Sem (ESE) marks.'
-            : 'Enter CIA 1, 2, 3 (/50 each — best 2 scaled to /40) and Internal (/10) to see required End Sem (ESE) marks.'
-        }
-      </p>
-    `;
+    return '';
   }
 
   const ciaScore = calc.totalOutOf50;
@@ -2350,43 +2339,6 @@ function renderMarksView(schedule) {
     const calc = computeCourseInternal(m, isLab);
     return { course, marks: m, isLab, calc };
   });
-
-  const entered = computedList.filter((item) => item.calc.hasAny && item.calc.totalOutOf50 !== null);
-  const avgInternal =
-    entered.length > 0
-      ? entered.reduce((sum, item) => sum + item.calc.totalOutOf50, 0) / entered.length
-      : null;
-
-  const avgToneColor =
-    avgInternal === null
-      ? 'var(--text-primary)'
-      : avgInternal >= 38
-        ? 'var(--status-live)'
-        : avgInternal >= 25
-          ? 'var(--accent)'
-          : 'var(--cal-cia)';
-
-  const summaryHtml = `
-    <section class="att-summary-card marks-summary-card" aria-label="Marks overview">
-      <div class="att-summary-top">
-        <div>
-          <span class="att-summary-kicker">SASTRA Internal Average</span>
-          <div class="att-summary-pct mono" style="color:${avgToneColor}">${
-            avgInternal !== null ? `${avgInternal.toFixed(1)}<span class="marks-denom">/50</span>` : '—'
-          }</div>
-        </div>
-        <div class="marks-summary-meta">
-          <span class="att-band-pill ${
-            entered.length > 0 ? 'att-band-pill--live' : ''
-          } mono">${entered.length}/${courses.length} tracked</span>
-          <span class="marks-rule-sub mono">Pass ≥ 50/100</span>
-        </div>
-      </div>
-      <p class="sheet-helper" style="margin-top:6px">
-        Theory: Best 2 of 3 CIAs (40) + Internal (10) = 50 · Labs: 50 Internal · ESE: 100 scaled to 50.
-      </p>
-    </section>
-  `;
 
   const cardsHtml = computedList
     .map(({ course, marks, isLab, calc }) => {
@@ -2515,56 +2467,10 @@ function renderMarksView(schedule) {
     })
     .join('');
 
-  const gradeScaleRows = [
-    ...SASTRA_GRADES.map((g, i) => {
-      const prevMax = i === 0 ? 100 : SASTRA_GRADES[i - 1].minTotal - 1;
-      const range = i === 0 ? `≥ ${g.minTotal}%` : `${g.minTotal}% – ${prevMax}%`;
-      return `
-        <div class="marks-grade-row">
-          <span class="mono marks-grade-letter">${escapeHtml(g.grade)}</span>
-          <span class="mono">${escapeHtml(range)}</span>
-          <span class="mono">${g.points} pts</span>
-          <span>${escapeHtml(g.desc)}</span>
-        </div>
-      `;
-    }),
-    `
-      <div class="marks-grade-row marks-grade-row--fail">
-        <span class="mono marks-grade-letter">F</span>
-        <span class="mono">&lt; 50%</span>
-        <span class="mono">2 pts</span>
-        <span>Fail</span>
-      </div>
-    `
-  ].join('');
-
-  const rulesCardHtml = `
-    <section class="course-card marks-rules-card" aria-label="Official SASTRA examination criteria">
-      <div class="course-card-top">
-        <span class="course-code mono">SASTRA.EDU · OFFICIAL CRITERIA</span>
-        <span class="marks-type-chip">B.Tech R&amp;R</span>
-      </div>
-      <h3 class="class-title" style="margin-bottom:8px">SASTRA Examination &amp; Grading Rules</h3>
-      <ul class="marks-rules-list">
-        <li><strong>50 / 50 Weightage:</strong> 50 marks Continuous Internal Assessment (CIA) + 50 marks End Semester Exam (ESE written for 100, scaled to 50).</li>
-        <li><strong>Theory CIA (50):</strong> Best 2 out of 3 CIA tests (40 marks — each test /50 scaled to /20) + Assignment, Seminar &amp; Quiz (10 marks).</li>
-        <li><strong>Lab / Practical CIA (50):</strong> Pre-Lab (10) + Experimental Work &amp; Observations (30) + Viva-Voce (10).</li>
-        <li><strong>Passing Minimum:</strong> Minimum <strong>50% aggregate</strong> (CIA + ESE ≥ 50/100, Grade D).</li>
-        <li><strong>Supplementary / Arrear Formula:</strong> <code>M = max(I + E, 2E)</code> where <code>I</code> = CIA (/50) and <code>E</code> = ESE (/50).</li>
-        <li><strong>Revaluation &amp; Classification:</strong> Apply within 72 hrs of results (theory only). Distinction ≥ 7.5 CGPA (first attempt), First Class ≥ 6.0 CGPA.</li>
-      </ul>
-      <div class="marks-grade-table" role="table" aria-label="SASTRA 10-point grading scale">
-        ${gradeScaleRows}
-      </div>
-    </section>
-  `;
-
   viewEl.innerHTML = `
-    ${summaryHtml}
     <div class="courses-list">
       ${cardsHtml}
     </div>
-    ${rulesCardHtml}
   `;
 }
 

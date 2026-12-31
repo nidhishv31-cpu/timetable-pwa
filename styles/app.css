@@ -87,7 +87,7 @@ input:focus-visible {
    Dynamic Atmospheric Top Header (native iOS edge-to-edge safe-area bleed)
    ========================================================================== */
 
-/* Frosted safe-area status bar shield on iPhone so scrolled content never clashes with clock/Dynamic Island */
+/* Seamless feathered safe-area status bar shield on iPhone (zero hard seam across all themes & tints) */
 body::before {
   content: "";
   position: fixed;
@@ -97,21 +97,36 @@ body::before {
   height: var(--safe-top);
   z-index: 70;
   pointer-events: none;
-  background: color-mix(in oklab, var(--hero-grad-start) 78%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  backdrop-filter: blur(16px) saturate(160%);
+  background: linear-gradient(
+    180deg,
+    var(--status-shield-bg, color-mix(in oklab, var(--hero-grad-start) 82%, transparent)) 0%,
+    var(--status-shield-bg, color-mix(in oklab, var(--hero-grad-start) 82%, transparent)) 72%,
+    transparent 100%
+  );
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
 }
 
 [data-theme="glass"] body::before {
-  background: rgba(26, 40, 54, 0.36);
+  --status-shield-bg: rgba(52, 71, 89, 0.42);
+}
+
+[data-theme="glass"][data-glass-tint="indigo"] body::before {
+  --status-shield-bg: rgba(46, 52, 92, 0.46);
+}
+
+[data-theme="glass"][data-glass-tint="mist"] body::before {
+  --status-shield-bg: rgba(66, 73, 82, 0.46);
 }
 
 [data-theme="warm"][data-warm-tint="botanical"] body::before {
-  background: rgba(228, 236, 224, 0.78);
+  --status-shield-bg: rgba(228, 236, 224, 0.84);
 }
 
 [data-theme="warm"][data-warm-tint="brass"] body::before {
-  background: rgba(30, 26, 21, 0.78);
+  --status-shield-bg: rgba(30, 26, 21, 0.84);
 }
 
 .atmo-header {
