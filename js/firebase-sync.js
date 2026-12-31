@@ -399,6 +399,32 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
     return merged;
   }
 
+  function mergeNotesById(localNotes = {}, remoteNotes = {}) {
+    const out = {};
+    const localMap = isPlainObj(localNotes) ? localNotes : {};
+    const remoteMap = isPlainObj(remoteNotes) ? remoteNotes : {};
+    const allCodes = new Set([...Object.keys(localMap), ...Object.keys(remoteMap)]);
+    for (const code of allCodes) {
+      if (FORBIDDEN_KEYS.has(code)) continue;
+      const seen = new Map();
+      const localList = Array.isArray(localMap[code]) ? localMap[code] : [];
+      const remoteList = Array.isArray(remoteMap[code]) ? remoteMap[code] : [];
+      for (const item of localList) {
+        if (item && typeof item === 'object' && typeof item.id === 'string') {
+          seen.set(item.id, item);
+        }
+      }
+      for (const item of remoteList) {
+        if (item && typeof item === 'object' && typeof item.id === 'string') {
+          seen.set(item.id, item);
+        }
+      }
+      const merged = [...seen.values()].slice(0, 20);
+      if (merged.length > 0) out[code] = merged;
+    }
+    return out;
+  }
+
   function applyRemoteData(data, authoritativeRemote = false) {
     applyingRemote = true;
     try {
@@ -420,9 +446,9 @@ export function createCloudSync({ attendanceStore, prefsStore, onStatusChange })
             version: 1,
             targetPct: data.targetPct === 80 ? 80 : 75,
             records: mergeRecordsByTimestamp(localAtt.records || {}, data.records || {}),
-            baselines: safeObjectMerge(localAtt.baselines, data.baselines),
-            marks: safeObjectMerge(localAtt.marks, data.marks),
-            notes: safeObjectMerge(localAtt.notes, data.notes)
+            baselines: mergeRecordsByTimestamp(localAtt.baselines || {}, data.baselines || {}),
+            marks: mergeRecordsByTimestamp(localAtt.marks || {}, data.marks || {}),
+            notes: mergeNotesById(localAtt.notes || {}, data.notes || {})
           };
 
       if (typeof attendanceStore.importPayload === 'function') {

@@ -7,7 +7,7 @@
    - Guaranteed non-null Response fallbacks when offline
    ========================================================================== */
 
-const CACHE_VERSION = 'timetable-pwa-v37';
+const CACHE_VERSION = 'timetable-pwa-v38';
 
 const PRECACHE_ASSETS = [
   './index.html',
@@ -23,6 +23,7 @@ const PRECACHE_ASSETS = [
   './js/firebase-sync.js',
   './js/push-client.js',
   './js/ics-export.js',
+  './js/marks-view.js',
   './js/time-engine.js',
   './js/icons.js',
   './js/app.js',

@@ -1,0 +1,38 @@
+name: CI · Validate PWA & Push Worker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check JS syntax
+        run: |
+          for f in sw.js js/*.js push-worker/src/*.js; do
+            node --check "$f"
+          done
+
+      - name: Validate JSON data files
+        run: |
+          node -e '
+            const fs = require("fs");
+            for (const f of ["schedule.json", "calendar.json", "friends.json", "manifest.json", ".firebaserc"]) {
+              JSON.parse(fs.readFileSync(f, "utf8"));
+            }
+            console.log("All JSON files valid");
+          '
+
+      - name: Run frontend unit tests
+        run: node --test test/frontend.test.mjs
+
+      - name: Run push-worker unit tests
+        run: node --test push-worker/test/*.test.mjs

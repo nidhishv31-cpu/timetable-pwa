@@ -217,6 +217,7 @@ const appState = {
   simSkip: 0,                 // What-If simulator skipped hrs
   simAttend: 0,               // What-If simulator extra attended hrs
   lastBulkUndo: null,         // Previous records snapshot for 1-step bulk Undo
+  lastSingleUndo: null,       // { key, prev } for 1-tap Undo on single-class marks
   plannerStart: '2027-02-18', // Default planner start (Even Sem)
   plannerEnd: '2027-02-19',   // Default planner end
   waitingSw: null,            // Waiting service worker for 1-tap refresh toast
@@ -237,6 +238,54 @@ const appState = {
   sliderRafId: null,
   pendingSliderMinutes: null
 };
+
+let marksViewMod = null;
+let marksViewPromise = null;
+let storageWarned = false;
+
+function loadMarksViewModule() {
+  if (marksViewMod) return Promise.resolve(marksViewMod);
+  if (!marksViewPromise) {
+    marksViewPromise = import('./marks-view.js').then((mod) => {
+      marksViewMod = mod;
+      return mod;
+    });
+  }
+  return marksViewPromise;
+}
+
+function syncWorkerPrefsIfSubscribed() {
+  const latest = store.getState();
+  const workerUrl = latest.pushWorkerUrl || DEFAULT_PUSH_WORKER_URL;
+  if (!appState.pushSubscribed || !latest.pushPrefs?.enabled || !workerUrl || !cloudSync.getStatus().user) {
+    return;
+  }
+  cloudSync
+    .getIdToken()
+    .then((idToken) =>
+      idToken
+        ? syncPushPreferences({
+            workerUrl,
+            idToken,
+            prefs: {
+              ...latest.pushPrefs,
+              labBatch: latest.labBatch,
+              customVenues: latest.customVenues
+            }
+          })
+        : null
+    )
+    .catch(() => {});
+}
+
+function warnStorageFailureOnce() {
+  if (storageWarned) return;
+  storageWarned = true;
+  showToast('Storage blocked · Changes may not persist after closing', { sticky: true });
+}
+
+store.onStorageError(warnStorageFailureOnce);
+attendanceStore.onStorageError(warnStorageFailureOnce);
 
 // DOM references
 const headerEl = document.getElementById('atmo-header');
@@ -767,6 +816,21 @@ function renderAttendanceMarkRow(isoDate, courseCode, slotIds, courseStats) {
         </button>
         <button
           type="button"
+          class="att-mark-btn att-mark-btn--od"
+          data-action="mark-att"
+          data-iso="${escapeHtml(isoDate)}"
+          data-course="${escapeHtml(courseCode)}"
+          data-slots="${escapeHtml(slotPart)}"
+          data-hours="${hours}"
+          data-status="od"
+          aria-pressed="${status === 'od'}"
+          aria-label="On-Duty or Medical leave"
+        >
+          ${icon('shield', 12)}
+          <span>OD</span>
+        </button>
+        <button
+          type="button"
           class="att-mark-btn att-mark-btn--cancelled"
           data-action="mark-att"
           data-iso="${escapeHtml(isoDate)}"
@@ -982,13 +1046,12 @@ function renderTodayView(schedule, clock) {
         <button
           type="button"
           class="smart-banner smart-banner--unmarked"
-          data-action="jump-iso"
-          data-iso="${escapeHtml(unmarkedDays[0])}"
+          data-action="open-unmarked-drawer"
         >
           <span><strong>${unmarkedDays.length}</strong> unmarked working day${
           unmarkedDays.length === 1 ? '' : 's'
         } since Jan 4</span>
-          <span class="smart-banner-cta mono">Open ${escapeHtml(formatIsoDateShort(unmarkedDays[0]))} →</span>
+          <span class="smart-banner-cta mono">Quick-Fill →</span>
         </button>
       `
       : '';
@@ -1616,11 +1679,9 @@ function renderCoursesView(schedule, clock) {
   const unmarkedDays = clock ? getUnmarkedWorkingDays(appState.calendar, attState, clock.isoDate) : [];
   const unmarkedCoursesBanner =
     unmarkedDays.length > 0
-      ? `<button type="button" class="smart-banner smart-banner--unmarked" data-action="jump-iso" data-iso="${escapeHtml(
-          unmarkedDays[0]
-        )}"><span><strong>${unmarkedDays.length}</strong> unmarked working day${
+      ? `<button type="button" class="smart-banner smart-banner--unmarked" data-action="open-unmarked-drawer"><span><strong>${unmarkedDays.length}</strong> unmarked working day${
           unmarkedDays.length === 1 ? '' : 's'
-        }</span><span class="smart-banner-cta mono">Open ${escapeHtml(formatIsoDateShort(unmarkedDays[0]))} →</span></button>`
+        }</span><span class="smart-banner-cta mono">Quick-Fill →</span></button>`
       : '';
 
   const summaryHtml = `
@@ -2254,224 +2315,39 @@ function renderFriendsView(schedule, clock) {
 }
 
 /* ==========================================================================
-   Marks Tab View (SASTRA B.Tech CIA 1/2/3, Internal & ESE Target Calculator)
+   Marks Tab View (Lazy-Loaded via ./marks-view.js)
    ========================================================================== */
 
-function renderEseTargetPanelHtml(calc) {
-  if (!calc || !calc.hasAny || calc.totalOutOf50 === null) {
-    return '';
+function renderEseTargetPanelHtml(calc, marks = null) {
+  if (marksViewMod) {
+    return marksViewMod.renderEseTargetPanelHtml(calc, marks, escapeHtml);
   }
-
-  const ciaScore = calc.totalOutOf50;
-  const targets = calculateEseTargets(ciaScore);
-  const passTarget = targets.find((t) => t.grade === 'D');
-  const maxTotal = Math.round((ciaScore + 50) * 10) / 10;
-  const bestAchievable = SASTRA_GRADES.find((g) => maxTotal >= g.minTotal);
-
-  const breakdownText = calc.isLab
-    ? `Lab Internal: ${ciaScore.toFixed(1)}/50`
-    : `Best 2 of 3 CIAs: ${(calc.ciaScaled || 0).toFixed(1)}/40 + Internal: ${(calc.internalPart || 0).toFixed(1)}/10 = ${ciaScore.toFixed(1)}/50`;
-
-  const rowsHtml = targets
-    .map((t) => {
-      const badge =
-        t.status === 'locked'
-          ? 'Secured'
-          : t.status === 'unreachable'
-            ? '>100'
-            : `${t.need100}/100`;
-      const sub =
-        t.status === 'reachable' ? ` <small class="ese-sub">(${t.need50}/50)</small>` : '';
-      return `
-        <div class="ese-row ${
-          t.status === 'unreachable'
-            ? 'ese-row--muted'
-            : t.grade === 'D'
-              ? 'ese-row--pass'
-              : ''
-        }">
-          <span class="ese-grade mono">${escapeHtml(t.grade)} <small>${t.minTotal}%+</small></span>
-          <span class="ese-need mono">${escapeHtml(badge)}${sub}</span>
-        </div>
-      `;
-    })
-    .join('');
-
-  const passNote =
-    passTarget && passTarget.status === 'locked'
-      ? `Pass (D) secured · Max grade with 100/100 ESE: ${bestAchievable ? bestAchievable.grade : 'D'}`
-      : passTarget && passTarget.status === 'reachable'
-        ? `Need ${passTarget.need100}/100 (${passTarget.need50}/50) in ESE to pass · Max possible: ${
-            bestAchievable ? bestAchievable.grade : 'D'
-          }`
-        : 'Pass requires supplementary exam formula M = max(I + E, 2E).';
-
-  const lowCiaNote =
-    ciaScore < 25
-      ? `<p class="sheet-helper" style="margin-top:4px;color:var(--cal-cia)">Low CIA (&lt;25/50): In supplementary exams, SASTRA applies M = max(I + E, 2E).</p>`
-      : '';
-
-  return `
-    <div class="ese-box">
-      <div class="ese-head">
-        <span>ESE Marks Needed (/100)</span>
-        <span class="mono">${ciaScore.toFixed(1)}/50 CIA</span>
-      </div>
-      <p class="marks-breakdown mono">${escapeHtml(breakdownText)}</p>
-      <div class="ese-grid">${rowsHtml}</div>
-      <p class="sheet-helper" style="margin-top:6px">${escapeHtml(passNote)}</p>
-      ${lowCiaNote}
-    </div>
-  `;
+  if (!calc || !calc.hasAny || calc.totalOutOf50 === null) return '';
+  loadMarksViewModule().then(() => {
+    if (appState.sheet && appState.sheet.type === 'course-att') renderSheet();
+  });
+  return '';
 }
 
 function renderMarksView(schedule) {
+  if (!marksViewMod) {
+    viewEl.innerHTML = '<div class="class-card"><p class="sheet-helper" style="margin:0">Loading Marks…</p></div>';
+    loadMarksViewModule().then(() => {
+      if (appState.activeTab === 'marks' && appState.schedule) {
+        renderMarksView(appState.schedule);
+      }
+    });
+    return;
+  }
   const attState = attendanceStore.getState();
-  const marksMap = attState.marks || {};
-  const courses = Object.values(schedule.courses).sort((a, b) => {
-    if (a.type !== b.type) return a.type === 'lab' ? 1 : -1;
-    return a.code.localeCompare(b.code);
+  const prefs = store.getState();
+  viewEl.innerHTML = marksViewMod.renderMarksViewHtml({
+    schedule,
+    marksMap: attState.marks || {},
+    gpaPlanner: prefs.gpaPlanner,
+    escapeHtml,
+    getCourseRailVar
   });
-
-  const computedList = courses.map((course) => {
-    const m = marksMap[course.code] || { cia1: '', cia2: '', cia3: '', internal: '' };
-    const isLab = course.type === 'lab';
-    const calc = computeCourseInternal(m, isLab);
-    return { course, marks: m, isLab, calc };
-  });
-
-  const cardsHtml = computedList
-    .map(({ course, marks, isLab, calc }) => {
-      const accent = getCourseRailVar(course.code);
-      const pillText =
-        calc.totalOutOf50 !== null ? `${calc.totalOutOf50.toFixed(1)} / 50` : 'Not entered';
-      const pillCls =
-        calc.totalOutOf50 === null
-          ? ''
-          : calc.totalOutOf50 >= 38
-            ? 'att-band-pill--live'
-            : calc.totalOutOf50 >= 25
-              ? ''
-              : 'att-band-pill--danger';
-
-      const ciaTag = (key) => {
-        if (calc.droppedCia === key) return ' <em class="cia-tag cia-tag--drop">Dropped</em>';
-        if (calc.enteredCiaCount === 3 && calc.countedCias.includes(key)) {
-          return ' <em class="cia-tag cia-tag--best">Best 2</em>';
-        }
-        return '';
-      };
-
-      const inputsHtml = isLab
-        ? `
-          <div class="marks-grid marks-grid--lab">
-            <label class="baseline-field">
-              <span>Lab Internal (/50)</span>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                max="50"
-                name="internal"
-                class="text-input mono"
-                placeholder="0–50"
-                value="${marks.internal === null || marks.internal === '' ? '' : marks.internal}"
-              >
-            </label>
-          </div>
-        `
-        : `
-          <div class="marks-grid">
-            <label class="baseline-field ${calc.droppedCia === 'cia1' ? 'baseline-field--muted' : ''}">
-              <span>CIA 1 <small>/50</small>${ciaTag('cia1')}</span>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                max="50"
-                name="cia1"
-                class="text-input mono"
-                placeholder="—"
-                value="${marks.cia1 === null || marks.cia1 === '' ? '' : marks.cia1}"
-              >
-            </label>
-            <label class="baseline-field ${calc.droppedCia === 'cia2' ? 'baseline-field--muted' : ''}">
-              <span>CIA 2 <small>/50</small>${ciaTag('cia2')}</span>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                max="50"
-                name="cia2"
-                class="text-input mono"
-                placeholder="—"
-                value="${marks.cia2 === null || marks.cia2 === '' ? '' : marks.cia2}"
-              >
-            </label>
-            <label class="baseline-field ${calc.droppedCia === 'cia3' ? 'baseline-field--muted' : ''}">
-              <span>CIA 3 <small>/50</small>${ciaTag('cia3')}</span>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                max="50"
-                name="cia3"
-                class="text-input mono"
-                placeholder="—"
-                value="${marks.cia3 === null || marks.cia3 === '' ? '' : marks.cia3}"
-              >
-            </label>
-            <label class="baseline-field">
-              <span>Internal <small>/10</small></span>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                max="10"
-                name="internal"
-                class="text-input mono"
-                placeholder="—"
-                value="${marks.internal === null || marks.internal === '' ? '' : marks.internal}"
-              >
-            </label>
-          </div>
-        `;
-
-      return `
-        <article class="course-card marks-course-card" style="--rail-color:${accent}">
-          <div class="course-card-top">
-            <div>
-              <span class="course-code mono">${escapeHtml(course.code)}</span>
-              <span class="marks-type-chip">${isLab ? 'Practical' : 'Theory'}</span>
-            </div>
-            <span class="att-band-pill ${pillCls} mono marks-total-pill" data-marks-pill="${escapeHtml(
-              course.code
-            )}">${escapeHtml(pillText)}</span>
-          </div>
-          <h3 class="class-title" style="margin-bottom:8px">${escapeHtml(course.title)}</h3>
-          <form class="marks-tab-form" data-course="${escapeHtml(course.code)}" data-lab="${
-            isLab ? '1' : '0'
-          }">
-            ${inputsHtml}
-            <div class="btn-row" style="margin-top:8px">
-              <button type="submit" class="btn-secondary btn-full">Save ${escapeHtml(
-                course.shortTitle || course.code
-              )} Marks</button>
-            </div>
-          </form>
-          <div class="marks-live-panel" data-marks-panel="${escapeHtml(course.code)}">
-            ${renderEseTargetPanelHtml(calc)}
-          </div>
-        </article>
-      `;
-    })
-    .join('');
-
-  viewEl.innerHTML = `
-    <div class="courses-list">
-      ${cardsHtml}
-    </div>
-  `;
 }
 
 /* ==========================================================================
@@ -3613,6 +3489,79 @@ function renderSheet() {
         ${jumpBtnHtml}
       </div>
     `;
+    return;
+  }
+
+  if (appState.sheet.type === 'unmarked-days') {
+    const unmarkedDays = getUnmarkedWorkingDays(appState.calendar, attState, clock.isoDate);
+    const listHtml =
+      unmarkedDays.length === 0
+        ? `<p class="sheet-helper" style="margin-top:0">All caught up — no unmarked working days!</p>`
+        : unmarkedDays
+            .slice()
+            .reverse()
+            .map((iso) => {
+              const entry = getCalendarDay(appState.calendar, iso);
+              const dayKey = resolveWeekdayForIso(iso);
+              const dayLabel = dayKey ? getDayLabel(dayKey).slice(0, 3) : '';
+              const followsNote =
+                entry && entry.follows ? ` · Follows ${getDayLabel(entry.follows).slice(0, 3)}` : '';
+              const wdNote = entry && typeof entry.wd === 'number' ? `Day ${entry.wd}` : '';
+              const metaStr = [wdNote, dayLabel + followsNote].filter(Boolean).join(' · ');
+              return `
+                <div class="unmarked-row">
+                  <div class="unmarked-row-info">
+                    <strong class="mono">${escapeHtml(formatIsoDateShort(iso))}</strong>
+                    <span class="unmarked-row-meta">${escapeHtml(metaStr)}</span>
+                  </div>
+                  <div class="unmarked-row-actions">
+                    ${
+                      dayKey
+                        ? `
+                          <button
+                            type="button"
+                            class="att-mini-btn att-mini-btn--live"
+                            data-action="mark-day-bulk"
+                            data-iso="${escapeHtml(iso)}"
+                            data-day="${escapeHtml(dayKey)}"
+                            data-status="present"
+                          >Present</button>
+                          <button
+                            type="button"
+                            class="att-mini-btn att-mini-btn--danger"
+                            data-action="mark-day-bulk"
+                            data-iso="${escapeHtml(iso)}"
+                            data-day="${escapeHtml(dayKey)}"
+                            data-status="absent"
+                          >Absent</button>
+                        `
+                        : ''
+                    }
+                    <button
+                      type="button"
+                      class="att-mini-btn"
+                      data-action="jump-iso"
+                      data-iso="${escapeHtml(iso)}"
+                    >Open</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+    sheetDialogEl.innerHTML = `
+      <div class="sheet-grab" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="sheet-title">Unmarked Days (${unmarkedDays.length})</h2>
+        <button type="button" class="sheet-close" data-action="close-sheet" aria-label="Close unmarked days">
+          ${icon('close', 18)}
+        </button>
+      </div>
+      <div class="sheet-section">
+        <p class="sheet-helper" style="margin-top:0;margin-bottom:10px">Mark missed past working days in 1 tap, or open a day to mark individual classes.</p>
+        <div class="unmarked-list">${listHtml}</div>
+      </div>
+    `;
   }
 }
 
@@ -3685,7 +3634,15 @@ function scheduleNextMinuteTick() {
       const nextClock = getClockNow(appState.schedule.meta.timezone, null);
       const nextKey = `${nextClock.dayKey}:${nextClock.minutes}`;
       if (nextKey !== appState.lastLiveMinuteKey) {
-        renderApp();
+        const dayRolledOver =
+          !appState.lastLiveMinuteKey || !appState.lastLiveMinuteKey.startsWith(`${nextClock.dayKey}:`);
+        appState.lastLiveMinuteKey = nextKey;
+        if (appState.activeTab === 'today' || dayRolledOver) {
+          renderApp();
+        } else {
+          const { atmo } = applyThemeAndAtmosphere(nextClock);
+          renderHeader(appState.schedule, nextClock, atmo);
+        }
       }
     }
     scheduleNextMinuteTick();
@@ -3815,8 +3772,37 @@ document.addEventListener('click', (event) => {
       slots &&
       status
     ) {
-      attendanceStore.toggleMark(iso, course, slots, status, Number(hours) || 1);
+      const result = attendanceStore.toggleMark(iso, course, slots, status, Number(hours) || 1);
+      if (result) {
+        appState.lastSingleUndo = { key: result.key, prev: result.prev };
+        const labelMap = {
+          present: 'Present',
+          absent: 'Absent',
+          od: 'OD / Medical',
+          cancelled: 'Off'
+        };
+        const msg = result.next
+          ? `${course} marked ${labelMap[result.next.status] || result.next.status}`
+          : `${course} mark cleared`;
+        showToast(msg, { actionLabel: 'Undo', action: 'undo-single-mark' });
+      }
     }
+    return;
+  }
+
+  if (action === 'undo-single-mark') {
+    if (appState.lastSingleUndo) {
+      attendanceStore.restoreRecord(appState.lastSingleUndo.key, appState.lastSingleUndo.prev);
+      appState.lastSingleUndo = null;
+      showToast('Undone');
+    } else {
+      hideToast();
+    }
+    return;
+  }
+
+  if (action === 'open-unmarked-drawer') {
+    openSheet({ type: 'unmarked-days' });
     return;
   }
 
@@ -3842,6 +3828,9 @@ document.addEventListener('click', (event) => {
       }
       appState.lastBulkUndo = { ...(attendanceStore.getState().records || {}) };
       attendanceStore.markMany(entries);
+      if (appState.sheet && appState.sheet.type === 'unmarked-days') {
+        renderSheet();
+      }
       const msg =
         bulkStatus === 'present'
           ? 'Marked day as Present'
@@ -3857,6 +3846,9 @@ document.addEventListener('click', (event) => {
     if (appState.lastBulkUndo) {
       attendanceStore.restoreRecordsSnapshot(appState.lastBulkUndo);
       appState.lastBulkUndo = null;
+      if (appState.sheet && appState.sheet.type === 'unmarked-days') {
+        renderSheet();
+      }
       showToast('Undone');
     } else {
       hideToast();
@@ -4324,6 +4316,7 @@ document.addEventListener('click', (event) => {
 
   if (action === 'set-lab') {
     store.setLabBatch(target.dataset.value);
+    syncWorkerPrefsIfSubscribed();
     renderSheet();
     return;
   }
@@ -4524,18 +4517,104 @@ function readMarksFormValues(form) {
   };
 }
 
-// Live in-place ESE target preview as the user types in the Marks tab (zero focus loss)
+let suppressNextRenderApp = false;
+
+function persistMarksForm(form, silent = false) {
+  const code = form.dataset.course;
+  if (!code) return false;
+  const isLab = form.dataset.lab === '1';
+  const vals = readMarksFormValues(form);
+  suppressNextRenderApp = silent;
+  const changed = attendanceStore.setCourseMarks(code, {
+    cia1: isLab ? '' : vals.cia1 === null ? '' : Math.max(0, Math.min(50, vals.cia1)),
+    cia2: isLab ? '' : vals.cia2 === null ? '' : Math.max(0, Math.min(50, vals.cia2)),
+    cia3: isLab ? '' : vals.cia3 === null ? '' : Math.max(0, Math.min(50, vals.cia3)),
+    internal:
+      vals.internal === null ? '' : Math.max(0, Math.min(isLab ? 50 : 10, vals.internal))
+  });
+  suppressNextRenderApp = false;
+  if (changed) {
+    const chip = viewEl.querySelector(`[data-marks-saved="${code}"]`);
+    if (chip) {
+      chip.textContent = 'Saved';
+      chip.classList.add('is-visible');
+      window.setTimeout(() => chip.classList.remove('is-visible'), 1800);
+    }
+    if (!silent) showToast(`${code} marks saved`);
+  }
+  return changed;
+}
+
+function updateSgpaPreviewInPlace() {
+  if (!appState.schedule || !marksViewMod) return;
+  const prevCgpaEl = document.getElementById('gpa-prev-cgpa');
+  const prevCredEl = document.getElementById('gpa-prev-credits');
+  const planner = store.getState().gpaPlanner || { prevCgpa: '', prevCredits: '', grades: {}, credits: {} };
+  const nextGrades = { ...(planner.grades || {}) };
+  const nextCredits = { ...(planner.credits || {}) };
+  viewEl.querySelectorAll('[data-gpa-grade]').forEach((sel) => {
+    nextGrades[sel.dataset.gpaGrade] = sel.value;
+  });
+  viewEl.querySelectorAll('[data-gpa-credit]').forEach((sel) => {
+    nextCredits[sel.dataset.gpaCredit] = Number(sel.value) || 4;
+  });
+  suppressNextRenderApp = true;
+  store.updateGpaPlanner({
+    prevCgpa: prevCgpaEl ? prevCgpaEl.value : planner.prevCgpa,
+    prevCredits: prevCredEl ? prevCredEl.value : planner.prevCredits,
+    grades: nextGrades,
+    credits: nextCredits
+  });
+  suppressNextRenderApp = false;
+
+  const courses = Object.values(appState.schedule.courses).sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'lab' ? 1 : -1;
+    return a.code.localeCompare(b.code);
+  });
+  const card = document.getElementById('sgpa-cgpa-card');
+  if (card) {
+    const freshHtml = marksViewMod.renderSgpaCardHtml({
+      courses,
+      gpaPlanner: store.getState().gpaPlanner,
+      escapeHtml
+    });
+    const temp = document.createElement('div');
+    temp.innerHTML = freshHtml;
+    const nextCard = temp.firstElementChild;
+    if (nextCard) {
+      // Patch KPIs & pill in-place so active number inputs never lose focus
+      for (const id of ['gpa-sgpa-val', 'gpa-cgpa-val', 'gpa-sem-cr', 'gpa-tot-cr']) {
+        const curEl = document.getElementById(id);
+        const newEl = nextCard.querySelector(`#${id}`);
+        if (curEl && newEl) curEl.textContent = newEl.textContent;
+      }
+      const curPill = document.getElementById('gpa-class-pill');
+      const newPill = nextCard.querySelector('#gpa-class-pill');
+      if (curPill && newPill) {
+        curPill.textContent = newPill.textContent;
+        curPill.className = newPill.className;
+      }
+    }
+  }
+}
+
+// Live in-place ESE & CIA 3 predictor preview as the user types in the Marks tab (zero focus loss)
 viewEl.addEventListener('input', (event) => {
+  if (event.target && (event.target.id === 'gpa-prev-cgpa' || event.target.id === 'gpa-prev-credits')) {
+    updateSgpaPreviewInPlace();
+    return;
+  }
   const form = event.target && event.target.closest ? event.target.closest('.marks-tab-form') : null;
   if (!form) return;
   const code = form.dataset.course;
   const isLab = form.dataset.lab === '1';
   if (!code) return;
 
-  const calc = computeCourseInternal(readMarksFormValues(form), isLab);
+  const vals = readMarksFormValues(form);
+  const calc = computeCourseInternal(vals, isLab);
   const panel = viewEl.querySelector(`[data-marks-panel="${code}"]`);
   if (panel) {
-    panel.innerHTML = renderEseTargetPanelHtml(calc);
+    panel.innerHTML = renderEseTargetPanelHtml(calc, vals);
   }
   const pill = viewEl.querySelector(`[data-marks-pill="${code}"]`);
   if (pill) {
@@ -4545,22 +4624,25 @@ viewEl.addEventListener('input', (event) => {
   }
 });
 
+// Auto-save Marks on blur without stealing focus from the next input
+viewEl.addEventListener('focusout', (event) => {
+  const form = event.target && event.target.closest ? event.target.closest('.marks-tab-form') : null;
+  if (!form) return;
+  persistMarksForm(form, true);
+});
+
+// SGPA/CGPA select dropdown changes
+viewEl.addEventListener('change', (event) => {
+  if (event.target && (event.target.dataset.gpaGrade || event.target.dataset.gpaCredit)) {
+    updateSgpaPreviewInPlace();
+  }
+});
+
 viewEl.addEventListener('submit', (event) => {
   const form = event.target && event.target.closest ? event.target.closest('.marks-tab-form') : null;
   if (!form) return;
   event.preventDefault();
-  const code = form.dataset.course;
-  if (!code) return;
-  const isLab = form.dataset.lab === '1';
-  const vals = readMarksFormValues(form);
-  attendanceStore.setCourseMarks(code, {
-    cia1: isLab ? '' : vals.cia1 === null ? '' : Math.max(0, Math.min(50, vals.cia1)),
-    cia2: isLab ? '' : vals.cia2 === null ? '' : Math.max(0, Math.min(50, vals.cia2)),
-    cia3: isLab ? '' : vals.cia3 === null ? '' : Math.max(0, Math.min(50, vals.cia3)),
-    internal:
-      vals.internal === null ? '' : Math.max(0, Math.min(isLab ? 50 : 10, vals.internal))
-  });
-  showToast(`${code} marks saved`);
+  persistMarksForm(form, false);
 });
 
 // Swipe Left / Right gesture on Today view to step days smoothly
@@ -4655,9 +4737,62 @@ function showToast(message, options = {}) {
 
 sheetBackdropEl.addEventListener('click', closeSheet);
 
+// Native iOS swipe-down-to-dismiss on bottom sheets (only when scrolled to top)
+let sheetDragStartY = 0;
+let sheetDragActive = false;
+sheetDialogEl.addEventListener(
+  'touchstart',
+  (event) => {
+    if (!appState.sheet || event.touches.length !== 1) return;
+    if (sheetDialogEl.scrollTop > 0) return;
+    const tag = event.target && event.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    sheetDragStartY = event.touches[0].clientY;
+    sheetDragActive = true;
+  },
+  { passive: true }
+);
+sheetDialogEl.addEventListener(
+  'touchend',
+  (event) => {
+    if (!sheetDragActive || !appState.sheet) return;
+    sheetDragActive = false;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    if (touch.clientY - sheetDragStartY > 90 && sheetDialogEl.scrollTop <= 0) {
+      closeSheet();
+    }
+  },
+  { passive: true }
+);
+sheetDialogEl.addEventListener(
+  'touchcancel',
+  () => {
+    sheetDragActive = false;
+  },
+  { passive: true }
+);
+
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && appState.sheet) {
+  if (!appState.sheet) return;
+  if (event.key === 'Escape') {
     closeSheet();
+    return;
+  }
+  if (event.key === 'Tab') {
+    const focusables = [...sheetDialogEl.querySelectorAll(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )].filter((el) => el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 });
 
@@ -4670,12 +4805,29 @@ mediaDark.addEventListener('change', () => {
   }
 });
 
-store.subscribe(() => {
-  renderApp();
+let lastWorkerSyncSig = JSON.stringify({
+  labBatch: store.getState().labBatch,
+  customVenues: store.getState().customVenues
+});
+
+store.subscribe((nextPrefs) => {
+  const nextWorkerSig = JSON.stringify({
+    labBatch: nextPrefs.labBatch,
+    customVenues: nextPrefs.customVenues
+  });
+  if (nextWorkerSig !== lastWorkerSyncSig) {
+    lastWorkerSyncSig = nextWorkerSig;
+    syncWorkerPrefsIfSubscribed();
+  }
+  if (!suppressNextRenderApp) {
+    renderApp();
+  }
 });
 
 attendanceStore.subscribe(() => {
-  renderApp();
+  if (!suppressNextRenderApp) {
+    renderApp();
+  }
 });
 
 /* ==========================================================================

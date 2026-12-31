@@ -17,6 +17,7 @@
       "faculty": "Amirtharajan, R",
       "venue": "ROTATION, VIDYUT VIHAR",
       "type": "lecture",
+      "credits": 4,
       "isRotation": true
     },
     "ECE206R02": {
@@ -26,6 +27,7 @@
       "faculty": "Ramya Vijay",
       "venue": "VV214, VIDYUT VIHAR",
       "type": "lecture",
+      "credits": 3,
       "isRotation": false
     },
     "ECE304R01": {
@@ -35,6 +37,7 @@
       "faculty": "Sujanth Narayan K G",
       "venue": "VV214, VIDYUT VIHAR",
       "type": "lecture",
+      "credits": 4,
       "isRotation": false
     },
     "ECE305R01": {
@@ -44,6 +47,7 @@
       "faculty": "Sujanth Narayan K G",
       "venue": "LAB, VIDYUT VIHAR",
       "type": "lab",
+      "credits": 1,
       "isRotation": false
     },
     "ECE316R01": {
@@ -53,6 +57,7 @@
       "faculty": "Jeyanthi J E",
       "venue": "VV214, VIDYUT VIHAR",
       "type": "lecture",
+      "credits": 4,
       "isRotation": false
     },
     "ECE317": {
@@ -62,6 +67,7 @@
       "faculty": "Jeyanthi J E",
       "venue": "LAB, VIDYUT VIHAR",
       "type": "lab",
+      "credits": 1,
       "isRotation": false
     },
     "INT309": {
@@ -71,6 +77,7 @@
       "faculty": "Elamaran, V",
       "venue": "ROTATION, VIDYUT VIHAR",
       "type": "lecture",
+      "credits": 4,
       "isRotation": true
     }
   },

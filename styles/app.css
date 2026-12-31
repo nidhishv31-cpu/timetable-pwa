@@ -3979,6 +3979,235 @@ select {
   color: var(--cal-cia);
 }
 
+/* Performance: skip off-screen layout/paint for long card lists */
+.course-card,
+.marks-course-card,
+.cal-key-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
+/* OD / Medical attendance status button */
+.att-mark-btn--od[aria-pressed="true"] {
+  background: var(--cal-exam-soft);
+  border-color: color-mix(in srgb, var(--cal-exam) 46%, var(--border-hairline));
+  color: var(--cal-exam);
+}
+
+/* Auto-save indicator chip on Marks cards */
+.marks-saved-chip {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--status-live);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.marks-saved-chip.is-visible {
+  opacity: 1;
+}
+
+/* CIA 3 "What-If" Predictor */
+.cia3-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.cia3-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cia3-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.cia3-chip strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.cia3-chip--done {
+  border-color: color-mix(in srgb, var(--status-live) 40%, var(--border-hairline));
+}
+
+.cia3-chip--done strong {
+  color: var(--status-live);
+}
+
+.cia3-chip--muted {
+  opacity: 0.55;
+}
+
+/* SGPA & CGPA Calculator Card */
+.gpa-card {
+  margin-top: var(--space-4);
+  --rail-color: var(--accent);
+}
+
+.gpa-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+
+.gpa-kpi {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gpa-kpi-lbl {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.gpa-kpi-val {
+  font-size: 1.55rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.gpa-kpi-sub {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+
+.gpa-prev-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.gpa-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gpa-course-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.gpa-course-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gpa-course-name {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gpa-course-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.gpa-select {
+  height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.gpa-select--cr {
+  color: var(--text-secondary);
+}
+
+/* Unmarked Days Quick-Fill Drawer */
+.unmarked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.unmarked-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.unmarked-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.unmarked-row-meta {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.unmarked-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+[data-theme="glass"] .cia3-box,
+[data-theme="glass"] .gpa-kpi,
+[data-theme="glass"] .gpa-course-row,
+[data-theme="glass"] .unmarked-row {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: var(--glass-rim-soft);
+}
+
+[data-theme="glass"] .cia3-chip,
+[data-theme="glass"] .gpa-select {
+  background: rgba(24, 38, 52, 0.56);
+  border-color: var(--glass-rim-soft);
+}
+
 /* ==========================================================================
    Reduced Motion Respect
    ========================================================================== */

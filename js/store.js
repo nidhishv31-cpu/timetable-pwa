@@ -25,6 +25,14 @@ const DEFAULT_PUSH_PREFS = Object.freeze({
   eodMode: 'after-last'   // 'after-last' | 'fixed'
 });
 
+const VALID_GPA_GRADES = new Set(['S', 'A+', 'A', 'B', 'C', 'D', 'F']);
+const DEFAULT_GPA_PLANNER = Object.freeze({
+  prevCgpa: '',
+  prevCredits: '',
+  grades: {},
+  credits: {}
+});
+
 const DEFAULT_PREFS = Object.freeze({
   theme: 'auto',          // 'auto' | 'light' | 'dark' | 'glass' | 'warm'
   glassTint: 'slate',     // 'slate' | 'indigo' | 'mist'
@@ -33,9 +41,50 @@ const DEFAULT_PREFS = Object.freeze({
   reminderEnabled: false, // optional 5:30 PM daily unmarked reminder
   pushWorkerUrl: '',      // Cloudflare Worker origin (e.g. https://timetable-push.xxx.workers.dev)
   pushPrefs: DEFAULT_PUSH_PREFS,
+  gpaPlanner: DEFAULT_GPA_PLANNER,
   customVenues: {},       // { [courseCode]: string }
   previewMinutes: null    // null (live) | 0..1439
 });
+
+function sanitizeGpaPlanner(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { prevCgpa: '', prevCredits: '', grades: {}, credits: {} };
+  }
+  const prevCgpa =
+    raw.prevCgpa !== '' && raw.prevCgpa !== null && raw.prevCgpa !== undefined && Number.isFinite(Number(raw.prevCgpa))
+      ? String(Math.max(0, Math.min(10, Math.round(Number(raw.prevCgpa) * 100) / 100)))
+      : '';
+  const prevCredits =
+    raw.prevCredits !== '' && raw.prevCredits !== null && raw.prevCredits !== undefined && Number.isFinite(Number(raw.prevCredits))
+      ? String(Math.max(0, Math.min(300, Math.round(Number(raw.prevCredits)))))
+      : '';
+  const grades = {};
+  if (raw.grades && typeof raw.grades === 'object' && !Array.isArray(raw.grades)) {
+    let count = 0;
+    for (const key of Object.keys(raw.grades)) {
+      if (count >= 20) break;
+      if (FORBIDDEN_KEYS.has(key) || !SAFE_COURSE_CODE_RE.test(key)) continue;
+      if (VALID_GPA_GRADES.has(raw.grades[key])) {
+        grades[key] = raw.grades[key];
+        count += 1;
+      }
+    }
+  }
+  const credits = {};
+  if (raw.credits && typeof raw.credits === 'object' && !Array.isArray(raw.credits)) {
+    let count = 0;
+    for (const key of Object.keys(raw.credits)) {
+      if (count >= 20) break;
+      if (FORBIDDEN_KEYS.has(key) || !SAFE_COURSE_CODE_RE.test(key)) continue;
+      const c = Number(raw.credits[key]);
+      if (Number.isFinite(c) && c >= 1 && c <= 12) {
+        credits[key] = Math.round(c);
+        count += 1;
+      }
+    }
+  }
+  return { prevCgpa, prevCredits, grades, credits };
+}
 
 function sanitizeWorkerUrl(value) {
   if (typeof value !== 'string') return '';
@@ -90,6 +139,12 @@ function sanitizeCustomVenues(rawVenues) {
 }
 
 function safeRead() {
+  const fallback = () => ({
+    ...DEFAULT_PREFS,
+    pushPrefs: { ...DEFAULT_PUSH_PREFS },
+    gpaPlanner: sanitizeGpaPlanner(null),
+    customVenues: {}
+  });
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
@@ -100,13 +155,13 @@ function safeRead() {
           legacyParsed && VALID_THEMES.includes(legacyParsed.theme)
             ? legacyParsed.theme
             : 'auto';
-        return { ...DEFAULT_PREFS, theme: migratedTheme, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
+        return { ...fallback(), theme: migratedTheme };
       }
-      return { ...DEFAULT_PREFS, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
+      return fallback();
     }
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ...DEFAULT_PREFS, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
+      return fallback();
     }
     return {
       theme: VALID_THEMES.includes(parsed.theme) ? parsed.theme : 'auto',
@@ -116,6 +171,7 @@ function safeRead() {
       reminderEnabled: Boolean(parsed.reminderEnabled),
       pushWorkerUrl: sanitizeWorkerUrl(parsed.pushWorkerUrl),
       pushPrefs: sanitizePushPrefs(parsed.pushPrefs),
+      gpaPlanner: sanitizeGpaPlanner(parsed.gpaPlanner),
       customVenues: sanitizeCustomVenues(parsed.customVenues),
       previewMinutes:
         typeof parsed.previewMinutes === 'number' &&
@@ -126,15 +182,16 @@ function safeRead() {
           : null
     };
   } catch {
-    return { ...DEFAULT_PREFS, pushPrefs: { ...DEFAULT_PUSH_PREFS }, customVenues: {} };
+    return fallback();
   }
 }
 
 function safeWrite(prefs) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    return true;
   } catch {
-    // Ignore storage quota or private-browsing errors gracefully
+    return false;
   }
 }
 
@@ -150,15 +207,49 @@ function shallowEqualObj(a, b) {
 
 export function createStore() {
   let state = safeRead();
+  let storageFailed = false;
   const listeners = new Set();
+  const storageErrorListeners = new Set();
 
   function notify() {
     listeners.forEach((fn) => fn(state));
   }
 
+  function persist(nextState) {
+    state = nextState;
+    const ok = safeWrite(state);
+    if (!ok && !storageFailed) {
+      storageFailed = true;
+      storageErrorListeners.forEach((fn) => fn());
+    }
+    notify();
+  }
+
   return {
     getState() {
       return state;
+    },
+
+    hasStorageError() {
+      return storageFailed;
+    },
+
+    onStorageError(fn) {
+      storageErrorListeners.add(fn);
+      return () => storageErrorListeners.delete(fn);
+    },
+
+    updateGpaPlanner(patch) {
+      if (!patch || typeof patch !== 'object') return;
+      const cur = state.gpaPlanner || sanitizeGpaPlanner(null);
+      const next = sanitizeGpaPlanner({
+        ...cur,
+        ...patch,
+        grades: patch.grades ? { ...cur.grades, ...patch.grades } : cur.grades,
+        credits: patch.credits ? { ...cur.credits, ...patch.credits } : cur.credits
+      });
+      if (JSON.stringify(cur) === JSON.stringify(next)) return;
+      persist({ ...state, gpaPlanner: next });
     },
 
     subscribe(fn) {

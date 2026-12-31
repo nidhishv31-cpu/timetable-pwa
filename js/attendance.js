@@ -16,7 +16,7 @@ const ATTENDANCE_STORAGE_KEY = 'timetable.attendance.sectionE.even2027.v1';
 export const SEMESTER_START_ISO = '2027-01-04';
 const SAFE_KEY_RE = /^\d{4}-\d{2}-\d{2}\|[A-Z0-9]{2,16}\|[0-9-]{1,12}$/;
 const SAFE_CODE_RE = /^[A-Z0-9]{2,16}$/;
-const VALID_STATUSES = new Set(['present', 'absent', 'cancelled']);
+const VALID_STATUSES = new Set(['present', 'absent', 'od', 'cancelled']);
 const VALID_TARGETS = [75, 80];
 const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
 
@@ -129,6 +129,9 @@ function sanitizeMarks(raw) {
       internal: clampMark(m.internal, 50)
     };
     if (entry.cia1 !== null || entry.cia2 !== null || entry.cia3 !== null || entry.internal !== null) {
+      if (typeof m.updatedAt === 'number' && Number.isFinite(m.updatedAt) && m.updatedAt > 0) {
+        entry.updatedAt = Math.round(m.updatedAt);
+      }
       clean[code] = entry;
       count += 1;
     }
@@ -207,7 +210,11 @@ function sanitizeBaselines(raw) {
         ? Math.max(0, Math.min(conducted, Math.round(b.attended)))
         : 0;
     if (conducted > 0 || attended > 0) {
-      clean[code] = { attended, conducted };
+      const entry = { attended, conducted };
+      if (typeof b.updatedAt === 'number' && Number.isFinite(b.updatedAt) && b.updatedAt > 0) {
+        entry.updatedAt = Math.round(b.updatedAt);
+      }
+      clean[code] = entry;
       count += 1;
     }
   }
@@ -250,8 +257,9 @@ function readAttendance() {
 function writeAttendance(data) {
   try {
     window.localStorage.setItem(ATTENDANCE_STORAGE_KEY, JSON.stringify(data));
+    return true;
   } catch {
-    // Gracefully ignore quota/private-mode errors
+    return false;
   }
 }
 
@@ -267,7 +275,9 @@ export function parseRecordKey(key) {
 
 export function createAttendanceStore() {
   let state = readAttendance();
+  let storageFailed = false;
   const listeners = new Set();
+  const storageErrorListeners = new Set();
 
   // Request persistent storage silently so iOS/browser protects attendance logs
   if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) {
@@ -280,13 +290,26 @@ export function createAttendanceStore() {
 
   function commit(nextState) {
     state = nextState;
-    writeAttendance(state);
+    const ok = writeAttendance(state);
+    if (!ok && !storageFailed) {
+      storageFailed = true;
+      storageErrorListeners.forEach((fn) => fn());
+    }
     notify();
   }
 
   return {
     getState() {
       return state;
+    },
+
+    hasStorageError() {
+      return storageFailed;
+    },
+
+    onStorageError(fn) {
+      storageErrorListeners.add(fn);
+      return () => storageErrorListeners.delete(fn);
     },
 
     subscribe(fn) {
@@ -301,18 +324,41 @@ export function createAttendanceStore() {
 
     /**
      * Marks a class session (only on or after Jan 4, 2027). Tapping the active status clears it.
+     * Returns { prev, next, key } for 1-tap Undo support.
      */
     toggleMark(isoDate, courseCode, slotIds, status, hours = 1) {
-      if (!isAttendanceDateAllowed(isoDate) || !VALID_STATUSES.has(status)) return;
+      if (!isAttendanceDateAllowed(isoDate) || !VALID_STATUSES.has(status)) return null;
       const key = makeRecordKey(isoDate, courseCode, slotIds);
-      if (!SAFE_KEY_RE.test(key)) return;
+      if (!SAFE_KEY_RE.test(key)) return null;
+      const prev = state.records[key] ? { ...state.records[key] } : null;
       const nextRecords = { ...state.records };
+      let next = null;
       if (nextRecords[key] && nextRecords[key].status === status) {
         delete nextRecords[key];
       } else {
-        nextRecords[key] = {
+        next = {
           status,
           hours: Math.max(1, Math.min(4, Math.round(hours))),
+          updatedAt: Date.now()
+        };
+        nextRecords[key] = next;
+      }
+      commit({ ...state, records: nextRecords });
+      return { key, prev, next };
+    },
+
+    /**
+     * Restores a single record by key (used for 1-tap Undo on single-class marks).
+     */
+    restoreRecord(key, prevRec) {
+      if (typeof key !== 'string' || !SAFE_KEY_RE.test(key)) return;
+      const nextRecords = { ...state.records };
+      if (!prevRec) {
+        delete nextRecords[key];
+      } else if (VALID_STATUSES.has(prevRec.status)) {
+        nextRecords[key] = {
+          status: prevRec.status,
+          hours: Math.max(1, Math.min(4, Math.round(prevRec.hours || 1))),
           updatedAt: Date.now()
         };
       }
@@ -367,7 +413,7 @@ export function createAttendanceStore() {
       if (safeConducted === 0 && safeAttended === 0) {
         delete nextBaselines[courseCode];
       } else {
-        nextBaselines[courseCode] = { attended: safeAttended, conducted: safeConducted };
+        nextBaselines[courseCode] = { attended: safeAttended, conducted: safeConducted, updatedAt: Date.now() };
       }
       commit({ ...state, baselines: nextBaselines });
     },
@@ -450,20 +496,35 @@ export function createAttendanceStore() {
     },
 
     setCourseMarks(courseCode, rawMarks) {
-      if (!SAFE_CODE_RE.test(courseCode)) return;
-      const nextMarks = { ...(state.marks || {}) };
+      if (!SAFE_CODE_RE.test(courseCode)) return false;
+      const cur = (state.marks && state.marks[courseCode]) || null;
       const entry = {
         cia1: clampMark(rawMarks.cia1, 50),
         cia2: clampMark(rawMarks.cia2, 50),
         cia3: clampMark(rawMarks.cia3, 50),
         internal: clampMark(rawMarks.internal, 50)
       };
-      if (entry.cia1 === null && entry.cia2 === null && entry.cia3 === null && entry.internal === null) {
+      const isEmpty =
+        entry.cia1 === null && entry.cia2 === null && entry.cia3 === null && entry.internal === null;
+      if (isEmpty && !cur) return false;
+      if (
+        !isEmpty &&
+        cur &&
+        cur.cia1 === entry.cia1 &&
+        cur.cia2 === entry.cia2 &&
+        cur.cia3 === entry.cia3 &&
+        cur.internal === entry.internal
+      ) {
+        return false;
+      }
+      const nextMarks = { ...(state.marks || {}) };
+      if (isEmpty) {
         delete nextMarks[courseCode];
       } else {
-        nextMarks[courseCode] = entry;
+        nextMarks[courseCode] = { ...entry, updatedAt: Date.now() };
       }
       commit({ ...state, marks: nextMarks });
+      return true;
     },
 
     addCourseNote(courseCode, rawText) {
@@ -605,17 +666,19 @@ const evenWorkingDaysCache = new WeakMap();
 
 function computeCourseStatsFromLogs(courseCode, course, scheduledSemHours, baseline, targetPct, courseLogs) {
   let markedPresent = 0;
+  let markedOd = 0;
   let markedAbsent = 0;
   let markedCancelled = 0;
 
   for (const log of courseLogs) {
     if (log.status === 'present') markedPresent += log.hours;
+    else if (log.status === 'od') markedOd += log.hours;
     else if (log.status === 'absent') markedAbsent += log.hours;
     else if (log.status === 'cancelled') markedCancelled += log.hours;
   }
   const logs = courseLogs.slice().sort((a, b) => (a.isoDate < b.isoDate ? 1 : a.isoDate > b.isoDate ? -1 : 0));
 
-  const attended = baseline.attended + markedPresent;
+  const attended = baseline.attended + markedPresent + markedOd;
   const absent = (baseline.conducted - baseline.attended) + markedAbsent;
   const conducted = attended + absent;
   const pct = conducted > 0 ? (attended / conducted) * 100 : null;
@@ -655,6 +718,7 @@ function computeCourseStatsFromLogs(courseCode, course, scheduledSemHours, basel
     isLab,
     unitHours,
     attended,
+    od: markedOd,
     absent,
     cancelled: markedCancelled,
     conducted,
@@ -735,6 +799,7 @@ export function computeOverallAttendance(schedule, calendar, attendanceState, la
 
   const perCourse = {};
   let totalAttended = 0;
+  let totalOd = 0;
   let totalAbsent = 0;
   let totalConducted = 0;
   let totalSemesterHours = 0;
@@ -753,6 +818,7 @@ export function computeOverallAttendance(schedule, calendar, attendanceState, la
     );
     perCourse[code] = stats;
     totalAttended += stats.attended;
+    totalOd += stats.od;
     totalAbsent += stats.absent;
     totalConducted += stats.conducted;
     totalSemesterHours += stats.semesterTotal;
@@ -767,6 +833,7 @@ export function computeOverallAttendance(schedule, calendar, attendanceState, la
   const result = {
     perCourse,
     totalAttended,
+    totalOd,
     totalAbsent,
     totalConducted,
     totalSemesterHours,
@@ -1033,6 +1100,111 @@ export function calculateEseTargets(ciaOutOf50) {
       status
     };
   });
+}
+
+/**
+ * CIA 3 "What-If" Predictor (SASTRA Best 2 of 3 CIAs = 40 + Internal /10 = 50):
+ * Given CIA 1 (/50), CIA 2 (/50), and Internal (/10), calculates the exact CIA 3 score (/50)
+ * needed to hit internal milestones (e.g. 35, 40, 45 out of 50) and max possible internal.
+ */
+export function predictCia3Targets(cia1, cia2, internal = 0, milestones = [35, 40, 45]) {
+  const n1 = typeof cia1 === 'number' && Number.isFinite(cia1) ? Math.max(0, Math.min(50, cia1)) : null;
+  const n2 = typeof cia2 === 'number' && Number.isFinite(cia2) ? Math.max(0, Math.min(50, cia2)) : null;
+  if (n1 === null || n2 === null) return null;
+
+  const intPart =
+    typeof internal === 'number' && Number.isFinite(internal) ? Math.max(0, Math.min(10, internal)) : 0;
+  const high = Math.max(n1, n2);
+  const low = Math.min(n1, n2);
+  const currentTotal = Math.round(((high + low) * 0.4 + intPart) * 10) / 10;
+  const maxPossible = Math.min(50, Math.round(((high + 50) * 0.4 + intPart) * 10) / 10);
+
+  const targets = milestones.map((target) => {
+    if (currentTotal >= target) {
+      return { target, needCia3: 0, status: 'achieved' };
+    }
+    const needRaw = (target - intPart) / 0.4 - high;
+    const needCia3 = Math.ceil(needRaw * 2) / 2;
+    if (needCia3 > 50) {
+      return { target, needCia3, status: 'unreachable' };
+    }
+    return { target, needCia3: Math.max(0, needCia3), status: 'reachable' };
+  });
+
+  return {
+    high,
+    low,
+    intPart,
+    currentTotal,
+    maxPossible,
+    beatThreshold: low,
+    targets
+  };
+}
+
+const GRADE_POINTS_MAP = Object.freeze({
+  S: 10,
+  'A+': 9,
+  A: 8,
+  B: 7,
+  C: 6,
+  D: 5,
+  F: 2
+});
+
+/**
+ * Official SASTRA SGPA & Cumulative CGPA Calculator (B.Tech R&R Rules 9.5, 9.6 & July 2026 Regs §7.1).
+ */
+export function calculateSgpaCgpa({ items = [], prevCgpa = null, prevCredits = null } = {}) {
+  let semCredits = 0;
+  let semWeighted = 0;
+
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const credits = Number(item.credits);
+    const pts = GRADE_POINTS_MAP[item.grade];
+    if (!Number.isFinite(credits) || credits <= 0 || pts === undefined) continue;
+    semCredits += credits;
+    semWeighted += credits * pts;
+  }
+
+  const sgpa = semCredits > 0 ? Math.round((semWeighted / semCredits) * 100) / 100 : null;
+
+  const pCgpa =
+    prevCgpa !== null && prevCgpa !== '' && Number.isFinite(Number(prevCgpa))
+      ? Math.max(0, Math.min(10, Number(prevCgpa)))
+      : null;
+  const pCredits =
+    prevCredits !== null && prevCredits !== '' && Number.isFinite(Number(prevCredits))
+      ? Math.max(0, Math.min(300, Number(prevCredits)))
+      : null;
+
+  let cgpa = sgpa;
+  let totalCredits = semCredits;
+  if (pCgpa !== null && pCredits !== null && pCredits > 0 && semCredits > 0) {
+    totalCredits = pCredits + semCredits;
+    cgpa = Math.round(((pCgpa * pCredits + semWeighted) / totalCredits) * 100) / 100;
+  }
+
+  const refGpa = cgpa !== null ? cgpa : sgpa;
+  const classification =
+    refGpa === null
+      ? ''
+      : refGpa >= 7.5
+        ? 'First Class with Distinction'
+        : refGpa >= 6.0
+          ? 'First Class'
+          : refGpa >= 5.0
+            ? 'Pass'
+            : 'Below Pass';
+
+  return {
+    sgpa,
+    cgpa,
+    semCredits,
+    totalCredits,
+    classification
+  };
 }
 
 /**
